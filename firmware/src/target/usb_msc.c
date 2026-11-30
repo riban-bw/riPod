@@ -12,7 +12,7 @@ static volatile bool enabled, ejected, written;
 bool usb_host_connected(void) { return tud_mounted(); }
 bool usb_disk_ejected(void)   { return ejected; }
 bool usb_disk_written(void)   { bool w = written; written = false; return w; }
-void usb_task(void)           { tud_task(); }
+void usb_task(void)           { tud_task_ext(0, false); }   /* never block */
 
 void usb_disk_enable(bool on)
 {

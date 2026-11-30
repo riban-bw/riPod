@@ -1,7 +1,8 @@
 # iPod Click Wheel Micro
 
 A replacement brain for a 2004 iPod Click Wheel (4th gen, A1059). An RP2350
-microcontroller drives the original click wheel. Music lives on a 64 GB
+microcontroller (or, as an alternative, an ESP32-S3) drives the original
+click wheel. Music lives on a 64 GB
 microSD card (exFAT or FAT32) instead of the 40 GB hard drive. Ogg Vorbis
 (and WAV) plays through a PCM5102A DAC and a headphone amp. The interface
 copies the iPod's menus: Music → Artists / Albums / Songs / Genres,
@@ -33,6 +34,7 @@ core.)*
 cd firmware
 ./scripts/fetch_deps.sh                 # Tremor (Ogg Vorbis) + FatFs
 cmake -B build -DPICO_BOARD=pico2 && cmake --build build -j   # needs PICO_SDK_PATH
+(cd esp32s3 && idf.py set-target esp32s3 build)                # or ESP32-S3, needs ESP-IDF
 cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc)
 ```
 
@@ -128,5 +130,6 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 | UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
 | RP2350 drivers (PIO wheel, PIO I2S + DMA, ST7789, SD SPI, USB MSC, power) | Written against Pico SDK 2.1 and syntax-checked. **Not yet built with arm-none-eabi or run on hardware.** |
+| ESP32-S3 port (`src/esp32s3`, `esp32s3/`) | Written against ESP-IDF v6.1 headers. **Not yet built with ESP-IDF or run on hardware.** ST7789 only. See [FIRMWARE.md](docs/FIRMWARE.md#esp32-s3-build). |
 | Click-wheel protocol | Packet format from Rockbox. Edge and voltage need confirming with a logic analyser (HARDWARE.md §7.1). |
 | Original LCD driver | Experimental. The init sequence and flex pinout need capturing from a working board. |

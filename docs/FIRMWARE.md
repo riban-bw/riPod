@@ -1,12 +1,14 @@
 # iPod Click Wheel Micro firmware
 
-C11, Raspberry Pi Pico SDK 2.x, RP2350.
+C11. Two targets: RP2350 (Raspberry Pi Pico SDK 2.x) and ESP32-S3
+(ESP-IDF 5.3 or later, see [ESP32-S3 build](#esp32-s3-build)).
 
 ## Layout
 
 ```
 firmware/
 ├── CMakeLists.txt            RP2350 build (Pico SDK)
+├── esp32s3/                  ESP32-S3 build (ESP-IDF project)
 ├── scripts/fetch_deps.sh     downloads Tremor + FatFs, patches ffconf.h
 ├── src/core/                 portable code: no SDK calls, runs in the simulator
 │   ├── app.c                 main loop: input → UI, backlight, sleep, disk mode
@@ -30,6 +32,8 @@ firmware/
 │   ├── ffsystem.c            FatFs mutexes shared by both cores
 │   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
 │   └── hal_rp2350.c          power latch, battery ADC, hold, piezo
+├── src/esp32s3/              ESP32-S3 drivers (vfs_fatfs, usb_msc and
+│                             usb_descriptors are shared from src/target)
 ├── sim/                      desktop simulator and tests
 └── tools/                    font generator, test-card generator
 ```
@@ -55,6 +59,63 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 | `WHEEL_SAMPLE_FALLING` | `0` | Sample wheel DATA on the falling CLK edge |
 | `WHEEL_DEBUG` | `0` | Print raw wheel packets on the UART |
 | `HD_ROW_STRIDE_SHIFT`, `HD_INVERT` | `5`, `0` | Original-LCD GRAM addressing and polarity |
+
+## ESP32-S3 build
+
+**Not yet built with ESP-IDF or run on hardware.** The drivers were
+written against the ESP-IDF v6.1 headers.
+
+Use an ESP32-S3 module with PSRAM, such as the ESP32-S3-DevKitC-1 N16R8.
+PSRAM holds Tremor's heap and the library sort chunk. Disk mode uses the
+S3's native USB.
+
+```sh
+cd firmware
+./scripts/fetch_deps.sh
+cd esp32s3
+idf.py set-target esp32s3
+idf.py build flash monitor     # console on UART0 (GPIO43/44)
+```
+
+`sdkconfig.defaults` assumes octal PSRAM. For a quad-PSRAM module (N8R2 and
+similar), use `CONFIG_SPIRAM_MODE_QUAD`. To set C build options such as
+`LCD_MADCTL` or `WHEEL_INVERT`, add them to `target_compile_definitions`
+in `esp32s3/main/CMakeLists.txt`.
+
+Pin map (`src/esp32s3/board.h`):
+
+| Function | GPIO | Notes |
+|---|---|---|
+| LCD SCK / MOSI / DC / CS / RST | 39 / 40 / 41 / 42 / 38 | SPI2 at 40 MHz |
+| LCD backlight | 21 | LEDC, 25 kHz |
+| Wheel DATA / CLK | 4 / 5 | 47 kΩ pull-ups to the always-on rail |
+| microSD CLK / CMD / D0–D3 | 12 / 11 / 13, 14, 9, 10 | SDMMC 4-bit, 40 MHz |
+| I2S DIN / BCLK / LRCK | 6 / 7 / 15 | PCM5102A, BCLK = 64 fs |
+| Amp enable | 16 | |
+| Hold switch / charger STAT | 17 / 18 | pulled up |
+| Piezo | 47 | LEDC, 4 kHz |
+| VBUS detect | 2 | 10k/20k divider; also the USB PHY's VBUS-valid input |
+| Battery ADC | 1 | ADC1 channel 0, 1M/1M divider |
+| Power latch SET_N / CLR_N | 8 / 48 | as in HARDWARE.md §5.3 |
+| USB D− / D+ | 19 / 20 | disk mode |
+
+How it differs from the RP2350 build:
+
+* **Click wheel:** there is no PIO, so every CLK edge raises a GPIO
+  interrupt that samples DATA. Packets are framed by the idle gap between
+  them (`WHEEL_GAP_US`, default 300). This is fine at tens of kHz;
+  confirm the wheel's CLK rate (HARDWARE.md §7.1) before relying on it.
+  `WHEEL_SAMPLE_FALLING` and `WHEEL_DEBUG` work as on the RP2350.
+* **Audio:** the player fills the same ring of buffers. A feeder task on
+  core 1 copies them into the ESP-IDF I2S driver, which sends silence when
+  nothing is queued so the DAC's clocks keep running.
+* **Storage:** the SDMMC host replaces SPI. The project's own FatFs is
+  compiled in, because ESP-IDF's FatFs has exFAT disabled; the top-level
+  `CMakeLists.txt` sets `COMPONENTS main` so the two never meet.
+* **Tasks:** UI in `app_main` on core 0; decoder (48 KB stack) and I2S
+  feeder on core 1.
+* **Original LCD:** not supported on this target (`LCD=HD66753` is
+  rejected). The S3 has too few free pins with octal PSRAM and 4-bit SD.
 
 ## Simulator and tests
 
