@@ -106,7 +106,10 @@ void usb_task(void) {}
 
 /* ---------------- Bluetooth (simulated headsets) ----------------
  * Scanning finds two fake devices after 2 s; connecting takes 1 s. Audio
- * still goes to the WAV file. Lets scripts exercise the Bluetooth menu. */
+ * still goes to the WAV file. Lets scripts exercise the Bluetooth menu.
+ * "Sim Headphones" has AVRCP absolute volume (starting at 64/127); "Sim
+ * Speaker" doesn't. sim_bt_button() and sim_bt_volume() act as the
+ * headset's controls; what the player sends back is printed. */
 static const struct { const char *name; uint8_t addr[6]; } bt_fake[] = {
     { "Sim Headphones", { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 } },
     { "Sim Speaker",    { 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB } },
@@ -115,6 +118,10 @@ static bool       bt_on, bt_found_any;
 static bt_state_t bt_st = BT_OFF;
 static int        bt_cur = -1;
 static uint32_t   bt_scan_until, bt_conn_at;
+static int        bt_hs_abs = -1, bt_hs_report = -1, bt_np_state = -1;
+static uint8_t    bt_cmdq[16], bt_cq_head, bt_cq_tail;
+
+static bool bt_has_abs(void) { return bt_st == BT_CONNECTED && bt_cur == 0; }
 
 static void bt_update(void)
 {
@@ -122,6 +129,9 @@ static void bt_update(void)
     if (bt_st == BT_CONNECTING && vclock >= bt_conn_at) {
         bt_st = BT_CONNECTED;
         printf("[sim] bluetooth connected: %s\n", bt_fake[bt_cur].name);
+        bt_hs_abs = bt_hs_report = -1;
+        bt_np_state = -1;
+        if (bt_has_abs()) { bt_hs_abs = 64; bt_hs_report = (64 * VOLUME_STEPS + 63) / 127; }
     }
 }
 
@@ -152,6 +162,7 @@ void bt_connect(const uint8_t addr[6])
 }
 void bt_disconnect(void)
 {
+    bt_hs_abs = -1;
     if (bt_cur >= 0) printf("[sim] bluetooth disconnected\n");
     bt_cur = -1;
     if (bt_on) bt_st = BT_IDLE;
@@ -161,6 +172,61 @@ bool bt_connected_addr(uint8_t addr[6])
     if (bt_cur < 0) return false;
     memcpy(addr, bt_fake[bt_cur].addr, 6);
     return true;
+}
+
+bt_cmd_t bt_command(void)
+{
+    if (bt_cq_tail == bt_cq_head) return BT_CMD_NONE;
+    bt_cmd_t c = (bt_cmd_t)bt_cmdq[bt_cq_tail];
+    bt_cq_tail = (uint8_t)((bt_cq_tail + 1) % sizeof bt_cmdq);
+    return c;
+}
+bool bt_abs_volume(void) { bt_update(); return bt_has_abs(); }
+void bt_set_volume(int v)
+{
+    int a = v * 127 / VOLUME_STEPS;
+    if (!bt_has_abs() || a == bt_hs_abs) return;
+    bt_hs_abs = a;
+    printf("[sim] headset volume set to %d/127\n", a);
+}
+int bt_headset_volume(void) { int v = bt_hs_report; bt_hs_report = -1; return v; }
+void bt_now_playing(uint32_t seq, const char *title, const char *artist, const char *album,
+                    uint32_t n, uint32_t total, uint32_t len_ms)
+{
+    (void)seq; (void)album;
+    printf("[sim] headset now playing: %u/%u \"%s\" by %s (%u s)\n",
+           n, total, title, artist, len_ms / 1000);
+}
+void bt_play_status(int st, uint32_t pos_ms)
+{
+    static const char *names[] = { "stopped", "playing", "paused" };
+    (void)pos_ms;
+    if (st == bt_np_state) return;
+    bt_np_state = st;
+    printf("[sim] headset play status: %s\n", st >= 0 && st < 3 ? names[st] : "?");
+}
+
+bool sim_bt_button(const char *name)
+{
+    static const char *names[] = { "", "play", "pause", "stop", "next", "prev",
+                                   "ffwd", "rewind", "volup", "voldown" };
+    for (int c = 1; c < (int)(sizeof names / sizeof *names); c++) {
+        if (strcmp(name, names[c])) continue;
+        uint8_t next = (uint8_t)((bt_cq_head + 1) % sizeof bt_cmdq);
+        if (bt_st == BT_CONNECTED && next != bt_cq_tail) {
+            bt_cmdq[bt_cq_head] = (uint8_t)c;
+            bt_cq_head = next;
+        }
+        return true;
+    }
+    return false;
+}
+
+void sim_bt_volume(int abs_vol)
+{
+    if (!bt_has_abs() || abs_vol == bt_hs_abs) return;
+    bt_hs_abs = abs_vol;
+    bt_hs_report = (abs_vol * VOLUME_STEPS + 63) / 127;
 }
 
 /* ---------------- audio ---------------- */

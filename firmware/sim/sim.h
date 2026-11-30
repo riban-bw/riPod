@@ -8,6 +8,8 @@ void     sim_screenshot(const char *path);
 void     sim_wheel_push(uint32_t at, uint8_t buttons, bool touched, uint8_t pos);
 bool     sim_wheel_idle(void);
 void     sim_set_hold(bool on);
+bool     sim_bt_button(const char *name);  /* headset AVRCP button */
+void     sim_bt_volume(int abs_vol);       /* headset volume, 0..127 */
 void     sim_audio_open(const char *path);
 void     sim_audio_close(void);
 uint32_t sim_audio_frames(void);

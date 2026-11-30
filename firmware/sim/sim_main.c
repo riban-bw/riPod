@@ -10,6 +10,9 @@
  *   hold_switch on|off
  *   shot <name>               write <out_dir>/<name>.ppm
  *   expect_audio_ms <min>     fail if less audio than this was produced
+ *   bt_button <btn>           headset button: play pause stop next prev
+ *                             ffwd rewind volup voldown
+ *   bt_volume <0..127>        volume changed on the headset
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +98,12 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "hold_switch")) {
             sim_set_hold(!strcmp(a1, "on"));
             run(20);
+        } else if (!strcmp(cmd, "bt_button")) {
+            if (!sim_bt_button(a1)) { fprintf(stderr, "unknown headset button: %s\n", a1); rc = 2; }
+            run(50);
+        } else if (!strcmp(cmd, "bt_volume")) {
+            sim_bt_volume(atoi(a1));
+            run(50);
         } else if (!strcmp(cmd, "shot")) {
             snprintf(path, sizeof path, "%s/%s.ppm", out, a1);
             run(300);   /* let periodic redraws happen */

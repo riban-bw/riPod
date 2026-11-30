@@ -20,6 +20,8 @@ echo "== sleep / wake / resume"
 
 echo "== Bluetooth menu (simulated headsets)"
 ./build-ST7789/ipodsim "$W/card" bt.script "$W/bt" | grep -E "bluetooth|FAIL"
+echo "== AVRCP: headset buttons, absolute volume, track info"
+./build-ST7789/ipodsim "$W/card" avrcp.script "$W/avrcp" | grep -E "headset (volume|play)|audio produced|FAIL"
 
 echo "== external merge sort with 4-record runs == in-RAM sort"
 make -s clean >/dev/null; make -s -j8 EXTRA=-DLIB_SORT_CHUNK=4
