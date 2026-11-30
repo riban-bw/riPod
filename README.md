@@ -35,6 +35,7 @@ cd firmware
 ./scripts/fetch_deps.sh                 # Tremor (Ogg Vorbis) + FatFs
 cmake -B build -DPICO_BOARD=pico2 && cmake --build build -j   # needs PICO_SDK_PATH
 (cd esp32s3 && idf.py set-target esp32s3 build)                # or ESP32-S3, needs ESP-IDF
+# Bluetooth audio: cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON
 cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc)
 ```
 
@@ -130,6 +131,7 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 | UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
 | RP2350 drivers (PIO wheel, PIO I2S + DMA, ST7789, SD SPI, USB MSC, power) | Written against Pico SDK 2.1 and syntax-checked. **Not yet built with arm-none-eabi or run on hardware.** |
+| Bluetooth audio, Pico 2 W (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth. The menu runs in the simulator against fake headsets. The radio code is written against Pico SDK 2.1.1 and **not yet built or run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio-pico-2-w). |
 | ESP32-S3 port (`src/esp32s3`, `esp32s3/`) | Written against ESP-IDF v6.1 headers. **Not yet built with ESP-IDF or run on hardware.** ST7789 only. See [FIRMWARE.md](docs/FIRMWARE.md#esp32-s3-build). |
 | Click-wheel protocol | Packet format from Rockbox. Edge and voltage need confirming with a logic analyser (HARDWARE.md §7.1). |
 | Original LCD driver | Experimental. The init sequence and flex pinout need capturing from a working board. |

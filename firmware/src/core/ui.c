@@ -44,7 +44,7 @@
 
 /* ---- views ---- */
 enum { K_MAIN, K_MUSIC, K_ARTISTS, K_ARTIST_ALBUMS, K_ALBUMS, K_GENRES, K_TRACKS,
-       K_SETTINGS, K_ABOUT, K_NOWPLAYING };
+       K_SETTINGS, K_ABOUT, K_NOWPLAYING, K_BLUETOOTH };
 
 #define ITEM_SUB 1          /* draw ">" chevron */
 
@@ -118,6 +118,18 @@ static int main_count(void) { return have_queue() ? 5 : 4; }
 
 static const char *onoff(int v) { return v ? "On" : "Off"; }
 
+/* Settings has a Bluetooth entry only on targets with a radio. */
+static int settings_count(void) { return bt_available() ? 7 : 6; }
+
+/* Bluetooth view: On/Off, Search, then the devices found. */
+static int bt_rows(void) { return settings.bt_on ? 2 + bt_device_count() : 1; }
+
+static bool bt_is_current(const uint8_t addr[6])
+{
+    uint8_t a[6];
+    return bt_connected_addr(a) && !memcmp(a, addr, 6);
+}
+
 static void fmt_time(char *b, size_t n, uint32_t ms)
 {
     uint32_t s = ms / 1000;
@@ -177,6 +189,25 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
                 snprintf(right, rn, "%d%%", settings.brightness); break;
         case 4: snprintf(text, tn, "Clicker"); snprintf(right, rn, "%s", onoff(settings.clicker)); break;
         case 5: snprintf(text, tn, "Rescan Library"); break;
+        case 6: snprintf(text, tn, "Bluetooth");
+                snprintf(right, rn, "%s", bt_state() == BT_CONNECTED ? "Connected" : onoff(settings.bt_on));
+                return ITEM_SUB;
+        }
+        return 0;
+    }
+    case K_BLUETOOTH: {
+        uint8_t addr[6];
+        if (i == 0) {
+            snprintf(text, tn, "Bluetooth");
+            snprintf(right, rn, "%s", onoff(settings.bt_on));
+        } else if (i == 1) {
+            snprintf(text, tn, "Search for Devices");
+            if (bt_scanning()) snprintf(right, rn, "Searching");
+        } else if (bt_device(i - 2, text, (int)tn, addr)) {
+            if (!text[0]) snprintf(text, tn, "%02X:%02X:%02X:%02X:%02X:%02X",
+                                   addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+            if (bt_is_current(addr))
+                snprintf(right, rn, "%s", bt_state() == BT_CONNECTED ? "Connected" : "Connecting");
         }
         return 0;
     }
@@ -198,7 +229,8 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
 
 static const row_t *get_row(view_t *v, int i)
 {
-    bool cacheable = v->kind != K_SETTINGS && v->kind != K_ABOUT && v->kind != K_MAIN;
+    bool cacheable = v->kind != K_SETTINGS && v->kind != K_ABOUT && v->kind != K_MAIN &&
+                     v->kind != K_BLUETOOTH;
     if (cacheable)
         for (int k = 0; k < CACHE_N; k++)
             if (cache[k].gen == v->gen && cache[k].idx == i) return &cache[k];
@@ -426,7 +458,7 @@ static void select_item(view_t *v, int i)
         switch (i) {
         case 0: push(K_MUSIC, "Music", 4, 0, 0, 0, 0); break;
         case 1: if (lib_track_count()) play_list(IDX_TITLE, 0, lib_track_count(), 0, true); break;
-        case 2: push(K_SETTINGS, "Settings", 6, 0, 0, 0, 0); break;
+        case 2: push(K_SETTINGS, "Settings", settings_count(), 0, 0, 0, 0); break;
         case 3: push(K_ABOUT, "About", 5, 0, 0, 0, 0); break;
         case 4: open_now_playing(); break;
         }
@@ -470,10 +502,30 @@ static void select_item(view_t *v, int i)
             break;
         case 4: settings.clicker ^= 1; break;
         case 5: ui_scan_library(); return;
+        case 6: push(K_BLUETOOTH, "Bluetooth", bt_rows(), 0, 0, 0, 0); return;
         }
         settings_save();
         dirty = true;
         break;
+    case K_BLUETOOTH: {
+        uint8_t addr[6];
+        char name[2];
+        if (i == 0) {
+            static const uint8_t none[6];
+            settings.bt_on ^= 1;
+            bt_enable(settings.bt_on);
+            if (settings.bt_on && memcmp(settings.bt_addr, none, 6)) bt_connect(settings.bt_addr);
+            settings_save();
+            v->count = bt_rows();
+        } else if (i == 1) {
+            bt_scan();
+        } else if (bt_device(i - 2, name, sizeof name, addr)) {
+            if (bt_is_current(addr)) bt_disconnect();
+            else bt_connect(addr);
+        }
+        dirty = true;
+        break;
+    }
     }
 }
 
@@ -621,7 +673,11 @@ void ui_tick(uint32_t now)
     }
     if (scrub && now > scrub_until) { scrub = false; dirty = true; }
     /* Now Playing and the title-bar status refresh periodically. */
-    uint32_t period = v->kind == K_NOWPLAYING ? 250 : 2000;
+    if (v->kind == K_BLUETOOTH) {              /* devices appear while searching */
+        int n = bt_rows();
+        if (n != v->count) { v->count = n; if (v->sel >= n) v->sel = n - 1; dirty = true; }
+    }
+    uint32_t period = v->kind == K_NOWPLAYING ? 250 : v->kind == K_BLUETOOTH ? 500 : 2000;
     /* The player runs on the other core: redraw when its state changes. */
     static pstate_t last_state;
     player_info_t pi;

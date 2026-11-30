@@ -1,8 +1,19 @@
 /* RP2350A pin assignment. Matches docs/HARDWARE.md section 4.
  * All pins are also usable on a Raspberry Pi Pico 2 for bench bring-up
  * (GP23/24/25/29 are reserved on that board and are not used here, except
- * GP24 which is the Pico 2's own VBUS sense and is used for that purpose). */
+ * GP24 which is the Pico 2's own VBUS sense and is used for that purpose).
+ *
+ * BLUETOOTH builds (Pico 2 W, or a custom board with a CYW43439 / RM2
+ * module): GP23, GP24, GP25 and GP29 belong to the radio's SPI bus, so VBUS
+ * sense moves to GP16 and the original LCD is not available. */
 #pragma once
+
+#ifndef BLUETOOTH
+#define BLUETOOTH 0
+#endif
+#if BLUETOOTH && defined(DISPLAY_HD66753)
+#error "The Bluetooth build needs GP23/25/29, which the original LCD uses"
+#endif
 
 /* Debug UART (test pads) */
 #define PIN_UART_TX     0
@@ -49,7 +60,7 @@
 #define PIN_CHG_N       14      /* charger STAT, open drain, low = charging */
 #define PIN_HOLD        15      /* hold switch, pulled up                    */
 #define HOLD_ACTIVE_LOW 1
-/* GP16: spare (HD66753 build uses it as WR) */
+/* GP16: spare (HD66753 build uses it as WR; Bluetooth build: VBUS sense) */
 #define PIN_PIEZO       17      /* PWM 0B -> piezo via NPN                   */
 
 /* I2S to PCM5102A: BCLK and LRCK must be consecutive (PIO side-set). */
@@ -58,7 +69,11 @@
 #define PIN_I2S_LRCK    20
 #define PIN_AMP_EN      22      /* TPA6132A2 EN (and DAC XSMT via RC)        */
 
+#if BLUETOOTH
+#define PIN_VBUS_DET    16      /* VBUS through 10k/20k divider (GP24 = radio) */
+#else
 #define PIN_VBUS_DET    24      /* VBUS through 10k/20k divider              */
+#endif
 #define PIN_VBAT_ADC    26      /* ADC0: battery through 1M/1M divider       */
 #define VBAT_ADC_INPUT  0
 #define VBAT_DIVIDER    2

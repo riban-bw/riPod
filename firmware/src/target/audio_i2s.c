@@ -1,9 +1,14 @@
 /* I2S output: PIO state machine fed by one DMA channel from a ring of
  * buffers. Runs entirely on core 1 (the DMA IRQ is enabled there). When
  * the ring is empty or paused a silence buffer keeps BCLK/LRCK running so
- * the DAC's PLL stays locked (no pops on resume). */
+ * the DAC's PLL stays locked (no pops on resume).
+ *
+ * In Bluetooth builds the ring has a second consumer: when the sink is
+ * Bluetooth the DMA plays silence and the A2DP encoder (core 0) drains the
+ * ring with audio_pull(). A multicore critical section guards the indices. */
 #include <string.h>
 #include "audio_i2s.pio.h"
+#include "audio_sink.h"
 #include "board.h"
 #include "config.h"
 #include "hal.h"
@@ -12,12 +17,17 @@
 #include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "hardware/sync.h"
+#include "pico/critical_section.h"
 
 static int16_t  bufs[AUDIO_NUM_BUFS][AUDIO_BUF_FRAMES * 2] __attribute__((aligned(4)));
 static int      lens[AUDIO_NUM_BUFS];
 static volatile int head, tail, count;   /* head: next free, tail: oldest queued */
+static volatile int tail_off;             /* frames of bufs[tail] already consumed */
 static volatile bool playing_real;        /* DMA is on bufs[tail] (not silence) */
 static volatile bool paused = true;
+static volatile bool sink_bt;
+static uint32_t rate = 44100;
+static critical_section_t cs;
 static uint32_t silence[256];
 static int      dma_ch;
 static uint     sm;
@@ -32,21 +42,25 @@ static void __isr audio_dma_isr(void)
 {
     if (!(dma_hw->ints0 & (1u << dma_ch))) return;
     dma_hw->ints0 = 1u << dma_ch;
+    critical_section_enter_blocking(&cs);
     if (playing_real) {
         tail = (tail + 1) % AUDIO_NUM_BUFS;
+        tail_off = 0;
         count--;
     }
-    if (count > 0 && !paused) {
-        playing_real = true;
-        start_dma(bufs[tail], (uint32_t)lens[tail]);
+    bool real = count > 0 && !paused && !sink_bt;
+    playing_real = real;
+    critical_section_exit(&cs);
+    if (real) {
+        start_dma(bufs[tail] + 2 * tail_off, (uint32_t)(lens[tail] - tail_off));
     } else {
-        playing_real = false;
         start_dma(silence, sizeof silence / 4);
     }
 }
 
 void audio_init(void)
 {
+    critical_section_init(&cs);
     uint off = pio_add_program(AUDIO_PIO, &audio_i2s_program);
     sm = (uint)pio_claim_unused_sm(AUDIO_PIO, true);
     pio_gpio_init(AUDIO_PIO, PIN_I2S_DIN);
@@ -84,6 +98,7 @@ void audio_set_rate(uint32_t hz)
     /* PIO runs at 64 x fs. The fractional divider adds a little jitter that
      * the PCM5102A's PLL tolerates; for 44.1k-family purity run clk_sys at a
      * multiple (see docs/FIRMWARE.md). */
+    rate = hz;
     float div = (float)clock_get_hz(clk_sys) / (float)(hz * 64u);
     pio_sm_set_clkdiv(AUDIO_PIO, sm, div);
 }
@@ -99,24 +114,25 @@ void audio_buffer_put(int16_t *buf, int frames)
     if (frames <= 0) return;
     lens[head] = frames;
     head = (head + 1) % AUDIO_NUM_BUFS;
-    uint32_t s = save_and_disable_interrupts();
+    critical_section_enter_blocking(&cs);
     count++;
-    restore_interrupts(s);
+    critical_section_exit(&cs);
 }
 
 int audio_queued_frames(void)
 {
-    uint32_t s = save_and_disable_interrupts();
-    int n = 0;
+    critical_section_enter_blocking(&cs);
+    int n = -tail_off;
     for (int i = 0, k = tail; i < count; i++, k = (k + 1) % AUDIO_NUM_BUFS) n += lens[k];
-    if (playing_real) n -= lens[tail] - (int)dma_channel_hw_addr(dma_ch)->transfer_count;
-    restore_interrupts(s);
+    if (playing_real)
+        n -= lens[tail] - tail_off - (int)dma_channel_hw_addr(dma_ch)->transfer_count;
+    critical_section_exit(&cs);
     return n < 0 ? 0 : n;
 }
 
 void audio_flush(void)
 {
-    uint32_t s = save_and_disable_interrupts();
+    critical_section_enter_blocking(&cs);
     /* The buffer being played (if any) finishes from memory that may be
      * reused; at most one buffer (23 ms) of stale audio can be heard. */
     if (playing_real) {
@@ -125,8 +141,38 @@ void audio_flush(void)
     } else {
         count = 0;
         head = tail;
+        tail_off = 0;
     }
-    restore_interrupts(s);
+    critical_section_exit(&cs);
 }
 
 void audio_pause(bool p) { paused = p; }
+
+/* ---- Bluetooth sink ---- */
+void     audio_set_sink_bt(bool bt) { sink_bt = bt; }
+bool     audio_sink_is_bt(void)     { return sink_bt; }
+uint32_t audio_rate(void)           { return rate; }
+
+int audio_pull(int16_t *dst, int frames)
+{
+    int got = 0;
+    critical_section_enter_blocking(&cs);
+    /* While the DMA still owns bufs[tail] (just after switching sinks),
+     * wait for it to finish rather than play that audio twice. */
+    if (!paused && !playing_real) {
+        while (got < frames && count > 0) {
+            int avail = lens[tail] - tail_off;
+            int n = frames - got < avail ? frames - got : avail;
+            memcpy(dst + 2 * got, bufs[tail] + 2 * tail_off, (size_t)n * 4);
+            got += n;
+            tail_off += n;
+            if (tail_off == lens[tail]) {
+                tail_off = 0;
+                tail = (tail + 1) % AUDIO_NUM_BUFS;
+                count--;
+            }
+        }
+    }
+    critical_section_exit(&cs);
+    return got;
+}

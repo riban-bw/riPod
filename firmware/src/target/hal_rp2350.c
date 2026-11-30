@@ -1,4 +1,5 @@
 /* Board-level HAL: time, power latch, battery, hold switch, piezo. */
+#include "audio_sink.h"
 #include "board.h"
 #include "hal.h"
 #include "hardware/adc.h"
@@ -84,7 +85,11 @@ int hal_battery_mv(void)
 
 bool hal_charging(void)    { return gpio_get(PIN_CHG_N) == 0; }
 bool hal_usb_present(void) { return gpio_get(PIN_VBUS_DET); }
-void hal_audio_amp(bool on) { gpio_put(PIN_AMP_EN, on); }
+
+/* The headphone amp is off while audio goes to a Bluetooth headset. */
+static volatile bool amp_wanted;
+void hal_audio_amp(bool on) { amp_wanted = on; board_amp_update(); }
+void board_amp_update(void) { gpio_put(PIN_AMP_EN, amp_wanted && !audio_sink_is_bt()); }
 
 void hal_power_off(void)
 {

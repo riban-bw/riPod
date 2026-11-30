@@ -97,6 +97,13 @@ on a Raspberry Pi Pico 2, so the design can be built on a breadboard first
 | 27 | PWR_CLR_N | Clears the power latch, which turns the player off |
 | 28 | PWR_SET_N | Sets the power latch, which keeps the player on |
 
+**Bluetooth variant** (`-DBLUETOOTH=ON`, see FIRMWARE.md): a Pico 2 W, or a
+custom board with a CYW43439 radio (for example the Raspberry Pi RM2
+module), wired as on the Pico 2 W. GP23, GP24, GP25 and GP29 then belong to
+the radio, so **VBUS_DET moves from GP24 to GP16**, and the original LCD
+can't be used. On a Pico 2 W breadboard, wire VBUS (pin 40) to GP16 through
+the 10 k / 20 k divider.
+
 ## 5. Circuit design
 
 ### 5.1 MCU core

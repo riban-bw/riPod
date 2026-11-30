@@ -46,6 +46,24 @@ int      audio_queued_frames(void);
 void     audio_flush(void);             /* drop everything queued             */
 void     audio_pause(bool pause);
 
+/* ---- Bluetooth audio (A2DP source) ----------------------------------------
+ * Targets without a Classic Bluetooth radio implement these as stubs
+ * (src/target/bt_none.c) and bt_available() returns false, which hides the
+ * Bluetooth menu. While a headset is streaming, audio goes to it instead
+ * of the DAC. All calls are from the UI context.                         */
+typedef enum { BT_OFF, BT_IDLE, BT_CONNECTING, BT_CONNECTED } bt_state_t;
+#define BT_MAX_DEVICES 8
+bool       bt_available(void);
+void       bt_enable(bool on);                 /* radio on/off             */
+bt_state_t bt_state(void);
+bool       bt_scanning(void);
+void       bt_scan(void);                      /* ~10 s inquiry            */
+int        bt_device_count(void);              /* found + connected        */
+bool       bt_device(int i, char *name, int name_len, uint8_t addr[6]);
+void       bt_connect(const uint8_t addr[6]);  /* pairs if needed          */
+void       bt_disconnect(void);
+bool       bt_connected_addr(uint8_t addr[6]); /* connecting or connected */
+
 /* ---- USB disk mode (target only; the simulator reports no host) ---- */
 bool usb_host_connected(void);          /* enumerated by a computer           */
 void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */

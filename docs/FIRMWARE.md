@@ -45,6 +45,8 @@ cd firmware
 ./scripts/fetch_deps.sh
 export PICO_SDK_PATH=/path/to/pico-sdk        # 2.1.x
 cmake -B build -DPICO_BOARD=pico2              # add -DLCD=HD66753 for the original LCD
+# or, with Bluetooth audio:
+# cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON
 cmake --build build -j
 # hold BOOTSEL, plug in USB, copy build/ipodmicro.uf2 to the RP2350 drive
 ```
@@ -59,6 +61,42 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 | `WHEEL_SAMPLE_FALLING` | `0` | Sample wheel DATA on the falling CLK edge |
 | `WHEEL_DEBUG` | `0` | Print raw wheel packets on the UART |
 | `HD_ROW_STRIDE_SHIFT`, `HD_INVERT` | `5`, `0` | Original-LCD GRAM addressing and polarity |
+
+## Bluetooth audio (Pico 2 W)
+
+**Not yet built or run on hardware.** Written against Pico SDK 2.1.1 and the
+BTstack version it pins. The menu logic runs in the simulator.
+
+`-DBLUETOOTH=ON` (needs `PICO_BOARD=pico2_w` or another CYW43 board) adds
+an A2DP source: the player streams to Bluetooth headphones or speakers as
+SBC. The ESP32-S3 can't do this (its radio is Bluetooth LE only), and the
+plain RP2350 has no radio; both builds compile `src/target/bt_none.c`, and
+the menu stays hidden.
+
+* **Menu:** Settings → Bluetooth. Turn it on, choose *Search for Devices*
+  (about 10 s; only audio devices are listed), then select a device to pair
+  and connect. Select the connected device again to disconnect. Pairing
+  uses "just works" or PIN 0000. Link keys live in the last two flash
+  sectors; the last headset is saved in `settings.bin` and reconnected at
+  boot and after wake.
+* **Routing:** while a headset is streaming, the I2S DMA plays silence and
+  a 10 ms BTstack timer pulls PCM from the same audio ring
+  (`audio_pull()` in `audio_i2s.c`), encodes SBC and sends it. The
+  headphone amp is off meanwhile. If the headset disconnects, playback
+  pauses (like a phone) and audio returns to the DAC.
+* **Sample rate:** a 44.1 ↔ 48 kHz track change suspends the stream,
+  renegotiates the rate and restarts it.
+* **Where it runs:** BTstack runs from the CYW43 async context (a
+  low-priority interrupt on core 0, `pico_cyw43_arch_threadsafe_background`);
+  the UI calls in under the same lock. A multicore critical section guards
+  the audio ring. Saving link keys pauses core 1 briefly
+  (`flash_safe_execute`), so pairing causes a short audio dropout.
+* **Memory:** BTstack, the SBC encoder and the CYW43 driver add roughly
+  40–60 KB of RAM, which leaves little headroom next to the budget below
+  when Tremor's heap is large. Measure on hardware.
+* **Not implemented:** AVRCP (headset buttons and absolute volume; volume
+  is applied in software as for the wired output), and reconnection
+  started by the headset.
 
 ## ESP32-S3 build
 
@@ -148,6 +186,8 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
   byte-identical to the single-run sort;
 * the same playback through real FatFs and `vfs_fatfs.c` on **exFAT and
   FAT32** disk images;
+* the Bluetooth menu (on, search, connect, disconnect) against two
+  simulated headsets (`bt.script`); the simulator always reports a radio;
 * the 160×128 4-gray build.
 
 `sim/build-*-fatfs/mkimage card.img 1024 ~/Music` builds an exFAT (or

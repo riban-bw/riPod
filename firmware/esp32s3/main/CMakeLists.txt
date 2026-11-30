@@ -18,7 +18,8 @@ set(ESP_SRC
 set(SHARED_SRC
     ${FW}/src/target/vfs_fatfs.c
     ${FW}/src/target/usb_msc.c
-    ${FW}/src/target/usb_descriptors.c)
+    ${FW}/src/target/usb_descriptors.c
+    ${FW}/src/target/bt_none.c)          # BLE-only radio: no A2DP
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c

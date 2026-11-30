@@ -1,6 +1,7 @@
 /* Top-level UI-context loop shared by the firmware and the simulator. */
 #include "app.h"
 #include <stddef.h>
+#include <string.h>
 #include "config.h"
 #include "gfx.h"
 #include "hal.h"
@@ -52,6 +53,38 @@ static void restore(void)
     }
 }
 
+/* Turn the radio on if the user left it on, and reconnect the last headset. */
+static void bt_start(void)
+{
+    static const uint8_t none[6];
+    if (!bt_available() || !settings.bt_on) return;
+    bt_enable(true);
+    if (memcmp(settings.bt_addr, none, 6)) bt_connect(settings.bt_addr);
+}
+
+/* Remember a newly connected headset; pause when the headset goes away, as
+ * a phone does, so music doesn't suddenly come out of the wired output. */
+static void bt_poll(void)
+{
+    static bt_state_t last;
+    if (!bt_available()) return;
+    bt_state_t s = bt_state();
+    if (s == last) return;
+    if (s == BT_CONNECTED) {
+        uint8_t a[6];
+        if (bt_connected_addr(a) && memcmp(a, settings.bt_addr, 6)) {
+            memcpy(settings.bt_addr, a, 6);
+            settings_save();
+        }
+    } else if (last == BT_CONNECTED) {
+        player_info_t pi;
+        player_get_info(&pi);
+        if (pi.state == PS_PLAYING) player_toggle();
+    }
+    last = s;
+    ui_invalidate();
+}
+
 void app_init(void)
 {
     lcd_init();
@@ -74,6 +107,7 @@ void app_init(void)
     if (!lib_load()) ui_scan_library();
     ui_init();
     restore();
+    bt_start();
     last_input = hal_millis();
 }
 
@@ -82,6 +116,7 @@ static void go_to_sleep(void)
     app_save_resume();
     player_shutdown();
     ui_lib_close();
+    if (bt_available()) bt_enable(false);
     ui_message("Sleep", "Goodbye", NULL);
     hal_delay_ms(600);
     backlight(false);
@@ -97,6 +132,7 @@ static void wake(void)
     backlight(true);
     ui_lib_reopen();
     restore();
+    bt_start();
     ui_invalidate();
 }
 
@@ -184,5 +220,6 @@ void app_tick(void)
     if (timeout_s && backlight_on && now - last_input > (uint32_t)timeout_s * 1000)
         backlight(false);
 
+    bt_poll();
     ui_tick(now);
 }

@@ -1,0 +1,21 @@
+# Settings > Bluetooth: turn on, search, connect, disconnect.
+scroll 2
+click select
+scroll 6
+shot bt1_settings
+click select
+shot bt2_off
+click select
+shot bt3_on
+scroll 1
+click select
+shot bt4_searching
+wait 2500
+shot bt5_found
+scroll 1
+click select
+wait 1500
+shot bt6_connected
+click select
+wait 200
+shot bt7_disconnected

@@ -104,6 +104,65 @@ bool usb_disk_ejected(void) { return false; }
 bool usb_disk_written(void) { return false; }
 void usb_task(void) {}
 
+/* ---------------- Bluetooth (simulated headsets) ----------------
+ * Scanning finds two fake devices after 2 s; connecting takes 1 s. Audio
+ * still goes to the WAV file. Lets scripts exercise the Bluetooth menu. */
+static const struct { const char *name; uint8_t addr[6]; } bt_fake[] = {
+    { "Sim Headphones", { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 } },
+    { "Sim Speaker",    { 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB } },
+};
+static bool       bt_on, bt_found_any;
+static bt_state_t bt_st = BT_OFF;
+static int        bt_cur = -1;
+static uint32_t   bt_scan_until, bt_conn_at;
+
+static void bt_update(void)
+{
+    if (bt_scan_until && vclock >= bt_scan_until) { bt_scan_until = 0; bt_found_any = true; }
+    if (bt_st == BT_CONNECTING && vclock >= bt_conn_at) {
+        bt_st = BT_CONNECTED;
+        printf("[sim] bluetooth connected: %s\n", bt_fake[bt_cur].name);
+    }
+}
+
+bool bt_available(void) { return true; }
+void bt_enable(bool on)
+{
+    bt_on = on;
+    bt_st = on ? BT_IDLE : BT_OFF;
+    bt_cur = -1;
+    bt_scan_until = 0;
+}
+bt_state_t bt_state(void)   { bt_update(); return bt_st; }
+bool bt_scanning(void)      { bt_update(); return bt_scan_until != 0; }
+void bt_scan(void)          { if (bt_on) bt_scan_until = vclock + 2000; }
+int  bt_device_count(void)  { bt_update(); return bt_found_any || bt_cur >= 0 ? 2 : 0; }
+bool bt_device(int i, char *name, int n, uint8_t addr[6])
+{
+    if (i < 0 || i >= bt_device_count()) return false;
+    snprintf(name, (size_t)n, "%s", bt_fake[i].name);
+    memcpy(addr, bt_fake[i].addr, 6);
+    return true;
+}
+void bt_connect(const uint8_t addr[6])
+{
+    if (!bt_on) return;
+    for (int i = 0; i < 2; i++)
+        if (!memcmp(addr, bt_fake[i].addr, 6)) { bt_cur = i; bt_st = BT_CONNECTING; bt_conn_at = vclock + 1000; }
+}
+void bt_disconnect(void)
+{
+    if (bt_cur >= 0) printf("[sim] bluetooth disconnected\n");
+    bt_cur = -1;
+    if (bt_on) bt_st = BT_IDLE;
+}
+bool bt_connected_addr(uint8_t addr[6])
+{
+    if (bt_cur < 0) return false;
+    memcpy(addr, bt_fake[bt_cur].addr, 6);
+    return true;
+}
+
 /* ---------------- audio ---------------- */
 static int16_t  abuf[AUDIO_NUM_BUFS][AUDIO_BUF_FRAMES * 2];
 static int      alen[AUDIO_NUM_BUFS];

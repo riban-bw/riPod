@@ -18,6 +18,9 @@ echo "== full library playback"
 echo "== sleep / wake / resume"
 ./build-ST7789/ipodsim "$W/card" sleep.script "$W/sleep" | grep -E "power off|FAIL"
 
+echo "== Bluetooth menu (simulated headsets)"
+./build-ST7789/ipodsim "$W/card" bt.script "$W/bt" | grep -E "bluetooth|FAIL"
+
 echo "== external merge sort with 4-record runs == in-RAM sort"
 make -s clean >/dev/null; make -s -j8 EXTRA=-DLIB_SORT_CHUNK=4
 rm -rf "$W/card/.ipodmicro"
