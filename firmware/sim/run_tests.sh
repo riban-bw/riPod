@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Builds the simulator variants and runs the scripted checks.
+#   ./run_tests.sh [work_dir]
+set -euo pipefail
+cd "$(dirname "$0")"
+W=${1:-$(mktemp -d)}
+mkdir -p "$W"
+make -s -j8 && make -s -j8 fatsim && make -s -j8 LCD=HD66753
+../tools/make_test_card.sh "$W/card" >/dev/null
+
+echo "== UI walkthrough (TFT, POSIX files)"
+./build-ST7789/ipodsim "$W/card" demo.script "$W/tft" | grep -E "produced|FAIL"
+cp -r "$W/card/.ipodmicro" "$W/db_ref"
+
+echo "== full library playback"
+./build-ST7789/ipodsim "$W/card" playall.script "$W/all" | grep -E "produced|FAIL"
+
+echo "== sleep / wake / resume"
+./build-ST7789/ipodsim "$W/card" sleep.script "$W/sleep" | grep -E "power off|FAIL"
+
+echo "== external merge sort with 4-record runs == in-RAM sort"
+make -s clean >/dev/null; make -s -j8 EXTRA=-DLIB_SORT_CHUNK=4
+rm -rf "$W/card/.ipodmicro"
+printf 'wait 100\n' > "$W/scan.script"
+./build-ST7789/ipodsim "$W/card" "$W/scan.script" "$W/scan" >/dev/null
+for f in "$W"/db_ref/*.bin; do cmp "$f" "$W/card/.ipodmicro/$(basename "$f")"; done && echo "databases identical"
+make -s clean >/dev/null; make -s -j8 && make -s -j8 fatsim && make -s -j8 LCD=HD66753
+
+echo "== exFAT and FAT32 images through FatFs"
+rm -rf "$W/card/.ipodmicro"
+for fs in exfat fat32; do
+  ./build-ST7789-fatfs/mkimage "$W/$fs.img" 64 "$W/card" $([ $fs = fat32 ] && echo fat32)
+  ./build-ST7789-fatfs/ipodsim "$W/$fs.img" playall.script "$W/$fs" | grep -E "produced|FAIL"
+done
+
+echo "== original-LCD build (160x128, 4 grays)"
+./build-HD66753/ipodsim "$W/card" demo.script "$W/mono" | grep -E "produced|FAIL"
+echo "screenshots: $W/tft/*.ppm $W/mono/*.ppm"

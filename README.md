@@ -1,0 +1,47 @@
+# ipodmicro
+
+A replacement brain for a 2004 iPod Click Wheel (4th gen, A1059). An RP2350
+microcontroller drives the original click wheel. Music lives on a 64 GB
+microSD card (exFAT or FAT32) instead of the 40 GB hard drive. Ogg Vorbis
+(and WAV) plays through a PCM5102A DAC and a headphone amp. The interface
+copies the iPod's menus: Music → Artists / Albums / Songs / Genres,
+Shuffle Songs, Now Playing with scrub and volume, Settings, and USB disk
+mode.
+
+![TFT build](docs/img/ui_tft.png)
+
+The original 160×128 grayscale LCD is supported as an experimental option:
+
+![Original LCD build](docs/img/ui_mono.png)
+
+*(Screenshots come from the desktop simulator running the real firmware
+core.)*
+
+## Documents
+
+* **[docs/HARDWARE.md](docs/HARDWARE.md)**: schematic-level design,
+  including the pin map, power and soft-off latch, audio chain, click-wheel
+  and LCD interfacing, BOM, the reverse-engineering procedure for the
+  A1059 flex cables, and breadboard bring-up.
+* **[docs/FIRMWARE.md](docs/FIRMWARE.md)**: architecture, the two-core
+  model, the library database, the memory budget, build options and
+  tests.
+
+## Quick start
+
+```sh
+cd firmware
+./scripts/fetch_deps.sh                 # Tremor (Ogg Vorbis) + FatFs
+cmake -B build -DPICO_BOARD=pico2 && cmake --build build -j   # needs PICO_SDK_PATH
+cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc)
+```
+
+## Status
+
+| Part | State |
+|---|---|
+| UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
+| FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
+| RP2350 drivers (PIO wheel, PIO I2S + DMA, ST7789, SD SPI, USB MSC, power) | Written against Pico SDK 2.1 and syntax-checked. **Not yet built with arm-none-eabi or run on hardware.** |
+| Click-wheel protocol | Packet format from Rockbox. Edge and voltage need confirming with a logic analyser (HARDWARE.md §7.1). |
+| Original LCD driver | Experimental. The init sequence and flex pinout need capturing from a working board. |

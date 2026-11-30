@@ -1,0 +1,33 @@
+; iPod click wheel receiver.
+;
+; The wheel controller is the bus master: it drives CLK and DATA and sends a
+; 32-bit status word, LSB first, whenever its state changes (and
+; continuously while a finger moves on the ring). We sample DATA on the
+; rising edge of CLK and autopush every 32 bits (shift right => the first bit
+; received ends up in bit 0).
+;
+; Pin mapping: IN base = DATA, CLK = DATA + 1.
+;
+; Packet format (as decoded by Rockbox for PP502x iPods):
+;   bits  7..0  = 0x1A        packet type
+;   bits 12..8  = buttons     SELECT, RIGHT, LEFT, PLAY, MENU
+;   bits 22..16 = position    0..95 around the ring
+;   bit  30     = finger on wheel
+;   bit  31     = 1
+;
+; If a logic-analyser capture shows DATA changing on the rising edge, use
+; the clickwheel_falling program instead (WHEEL_SAMPLE_FALLING=1).
+
+.program clickwheel_rising
+.wrap_target
+    wait 0 pin 1
+    wait 1 pin 1
+    in pins, 1
+.wrap
+
+.program clickwheel_falling
+.wrap_target
+    wait 1 pin 1
+    wait 0 pin 1
+    in pins, 1
+.wrap

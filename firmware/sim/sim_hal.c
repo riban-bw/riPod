@@ -1,0 +1,272 @@
+/* Simulator HAL: virtual clock, POSIX files rooted at a host directory,
+ * scripted click-wheel input, audio written to a WAV file, screenshots as
+ * PPM. Single-threaded: the "audio core" runs inside sim_step(). */
+#include "sim.h"
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "../src/core/config.h"
+#include "../src/core/gfx.h"
+#include "../src/core/hal.h"
+#include "../src/core/player.h"
+#include "../src/core/vfs.h"
+
+static uint32_t vclock;
+const char *sim_root = ".";
+
+/* ---------------- time ---------------- */
+uint32_t hal_millis(void) { return vclock; }
+void hal_delay_ms(uint32_t ms) { vclock += ms; }
+void hal_dmb(void) {}
+void hal_player_yield(void) { player_task(); }
+
+/* ---------------- display ---------------- */
+static int backlight_pct = 80;
+void lcd_init(void) {}
+void lcd_update(int y0, int y1) { (void)y0; (void)y1; }
+void lcd_backlight(int p) { backlight_pct = p; }
+void lcd_contrast(int p) { (void)p; }
+void lcd_sleep(bool s) { (void)s; }
+
+void sim_screenshot(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+    for (int y = 0; y < LCD_H; y++)
+        for (int x = 0; x < LCD_W; x++) {
+            color_t c = gfx_fb[y][x];
+            uint8_t r = (uint8_t)((c >> 11) << 3 | (c >> 13));
+            uint8_t g = (uint8_t)(((c >> 5) & 63) << 2 | ((c >> 9) & 3));
+            uint8_t b = (uint8_t)((c & 31) << 3 | ((c >> 2) & 7));
+            if (LCD_GRAY) {        /* show what the 4-level panel would show */
+                int l = (r * 77 + g * 151 + b * 28) >> 8;
+                int lvl = (l + 42) / 85;            /* 0..3 */
+                r = g = b = (uint8_t)(lvl * 85);
+            }
+            if (!backlight_pct) { r /= 4; g /= 4; b /= 4; }
+            fputc(r, f); fputc(g, f); fputc(b, f);
+        }
+    fclose(f);
+}
+
+/* ---------------- input ---------------- */
+#define WQ 256
+static wheel_raw_t wq[WQ];
+static uint32_t    wq_at[WQ];
+static int         wq_h, wq_t;
+static bool        hold_sw;
+
+void sim_wheel_push(uint32_t at, uint8_t buttons, bool touched, uint8_t pos)
+{
+    wq[wq_h] = (wheel_raw_t){ buttons, touched, pos };
+    wq_at[wq_h] = at;
+    wq_h = (wq_h + 1) % WQ;
+}
+
+bool wheel_poll(wheel_raw_t *out)
+{
+    if (wq_t == wq_h || wq_at[wq_t] > vclock) return false;
+    *out = wq[wq_t];
+    wq_t = (wq_t + 1) % WQ;
+    return true;
+}
+bool sim_wheel_idle(void) { return wq_t == wq_h; }
+void sim_set_hold(bool on) { hold_sw = on; }
+bool hal_hold_switch(void) { return hold_sw; }
+void hal_click(void) {}
+
+/* ---------------- power ---------------- */
+int  hal_battery_mv(void) { return 3920; }
+bool hal_charging(void) { return false; }
+bool hal_usb_present(void) { return false; }
+void hal_power_off(void) { printf("[sim] power off requested\n"); }
+void hal_audio_amp(bool on) { (void)on; }
+
+/* ---------------- USB ---------------- */
+bool usb_host_connected(void) { return false; }
+void usb_disk_enable(bool on) { (void)on; }
+bool usb_disk_ejected(void) { return false; }
+bool usb_disk_written(void) { return false; }
+void usb_task(void) {}
+
+/* ---------------- audio ---------------- */
+static int16_t  abuf[AUDIO_NUM_BUFS][AUDIO_BUF_FRAMES * 2];
+static int      alen[AUDIO_NUM_BUFS];
+static int      a_head, a_tail, a_count, a_consumed;   /* frames consumed in tail buf */
+static bool     a_paused;
+static uint32_t a_rate = 44100;
+static FILE    *wav;
+static uint32_t wav_frames;
+static double   a_frac;
+
+void audio_init(void) {}
+void audio_set_rate(uint32_t hz) { a_rate = hz; printf("[sim] audio rate %u\n", hz); }
+int16_t *audio_buffer_get(void) { return a_count < AUDIO_NUM_BUFS ? abuf[a_head] : NULL; }
+void audio_buffer_put(int16_t *b, int frames)
+{
+    (void)b;
+    alen[a_head] = frames;
+    a_head = (a_head + 1) % AUDIO_NUM_BUFS;
+    a_count++;
+}
+int audio_queued_frames(void)
+{
+    int n = 0;
+    for (int i = 0, k = a_tail; i < a_count; i++, k = (k + 1) % AUDIO_NUM_BUFS) n += alen[k];
+    return n - a_consumed;
+}
+void audio_flush(void) { a_head = a_tail = a_count = a_consumed = 0; }
+void audio_pause(bool p) { a_paused = p; }
+
+void sim_audio_open(const char *path)
+{
+    wav = fopen(path, "wb");
+    static const uint8_t zero[44];
+    if (wav) fwrite(zero, 1, 44, wav);
+}
+
+void sim_audio_close(void)
+{
+    if (!wav) return;
+    uint32_t data = wav_frames * 4;
+    uint8_t h[44] = "RIFF";
+    uint32_t v;
+    v = 36 + data; memcpy(h + 4, &v, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    v = 16; memcpy(h + 16, &v, 4);
+    uint16_t s = 1; memcpy(h + 20, &s, 2);
+    s = 2; memcpy(h + 22, &s, 2);
+    memcpy(h + 24, &a_rate, 4);
+    v = a_rate * 4; memcpy(h + 28, &v, 4);
+    s = 4; memcpy(h + 32, &s, 2);
+    s = 16; memcpy(h + 34, &s, 2);
+    memcpy(h + 36, "data", 4);
+    memcpy(h + 40, &data, 4);
+    fseek(wav, 0, SEEK_SET);
+    fwrite(h, 1, 44, wav);
+    fclose(wav);
+    wav = NULL;
+}
+
+/* Consume dt ms worth of audio in real-time order. */
+static void audio_consume(uint32_t dt)
+{
+    if (a_paused) return;
+    a_frac += (double)a_rate * dt / 1000.0;
+    int want = (int)a_frac;
+    a_frac -= want;
+    while (want > 0 && a_count > 0) {
+        int avail = alen[a_tail] - a_consumed;
+        int n = want < avail ? want : avail;
+        if (wav) fwrite(abuf[a_tail] + 2 * a_consumed, 4, (size_t)n, wav);
+        wav_frames += (uint32_t)n;
+        a_consumed += n;
+        want -= n;
+        if (a_consumed >= alen[a_tail]) {
+            a_consumed = 0;
+            a_tail = (a_tail + 1) % AUDIO_NUM_BUFS;
+            a_count--;
+        }
+    }
+}
+uint32_t sim_audio_frames(void) { return wav_frames; }
+
+void sim_step(uint32_t dt)
+{
+    vclock += dt;
+    player_task();
+    audio_consume(dt);
+}
+
+/* ---------------- vfs (POSIX) ---------------- */
+#ifndef SIM_FATFS
+struct vfs_file { FILE *f; uint32_t size; };
+struct vfs_dir  { DIR *d; char path[600]; };
+
+static void host_path(char *out, size_t n, const char *p)
+{
+    snprintf(out, n, "%s%s", sim_root, p);
+}
+
+bool vfs_mount(void) { return true; }
+void vfs_unmount(void) {}
+
+vfs_file *vfs_open(const char *path, int mode)
+{
+    char hp[600];
+    host_path(hp, sizeof hp, path);
+    FILE *f = fopen(hp, mode == VFS_WRITE ? "w+b" : "rb");
+    if (!f) return NULL;
+    vfs_file *v = malloc(sizeof *v);
+    v->f = f;
+    fseek(f, 0, SEEK_END);
+    v->size = (uint32_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+    return v;
+}
+int vfs_read(vfs_file *f, void *b, int n) { return (int)fread(b, 1, (size_t)n, f->f); }
+int vfs_write(vfs_file *f, const void *b, int n)
+{
+    int r = (int)fwrite(b, 1, (size_t)n, f->f);
+    long p = ftell(f->f);
+    if ((uint32_t)p > f->size) f->size = (uint32_t)p;
+    return r;
+}
+bool vfs_seek(vfs_file *f, uint32_t pos) { return fseek(f->f, (long)pos, SEEK_SET) == 0; }
+uint32_t vfs_tell(vfs_file *f) { return (uint32_t)ftell(f->f); }
+uint32_t vfs_size(vfs_file *f) { return f->size; }
+void vfs_close(vfs_file *f) { fclose(f->f); free(f); }
+
+vfs_dir *vfs_opendir(const char *path)
+{
+    char hp[600];
+    host_path(hp, sizeof hp, path);
+    DIR *d = opendir(hp);
+    if (!d) return NULL;
+    vfs_dir *v = malloc(sizeof *v);
+    v->d = d;
+    snprintf(v->path, sizeof v->path, "%s", hp);
+    return v;
+}
+bool vfs_readdir(vfs_dir *d, vfs_dirent *e)
+{
+    struct dirent *de;
+    while ((de = readdir(d->d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char fp[1024];
+        struct stat st;
+        snprintf(fp, sizeof fp, "%s/%s", d->path, de->d_name);
+        if (stat(fp, &st)) continue;
+        snprintf(e->name, sizeof e->name, "%s", de->d_name);
+        e->is_dir = S_ISDIR(st.st_mode);
+        e->hidden = false;
+        e->size = (uint32_t)st.st_size;
+        return true;
+    }
+    return false;
+}
+void vfs_closedir(vfs_dir *d) { closedir(d->d); free(d); }
+bool vfs_mkdir(const char *path)
+{
+    char hp[600];
+    host_path(hp, sizeof hp, path);
+    return mkdir(hp, 0755) == 0;
+}
+bool vfs_remove(const char *path)
+{
+    char hp[600];
+    host_path(hp, sizeof hp, path);
+    return unlink(hp) == 0;
+}
+bool vfs_rename(const char *a, const char *b)
+{
+    char ha[600], hb[600];
+    host_path(ha, sizeof ha, a);
+    host_path(hb, sizeof hb, b);
+    return rename(ha, hb) == 0;
+}
+#endif /* else: src/target/vfs_fatfs.c over a disk image */

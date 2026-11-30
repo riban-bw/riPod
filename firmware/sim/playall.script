@@ -1,0 +1,5 @@
+# Shuffle Songs plays the whole test library (44 s of audio).
+scroll 1
+click select
+wait 50000
+expect_audio_ms 44000

@@ -1,0 +1,19 @@
+# Play, hold PLAY to sleep, wake with a press, reopen Now Playing, resume.
+click select
+click select
+scroll 2
+click select
+click select
+scroll 1
+click select
+wait 2000
+hold play 2600
+shot s1
+click select
+wait 200
+scroll 5
+click select
+shot s2
+click play
+wait 1000
+shot s3

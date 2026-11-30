@@ -1,0 +1,25 @@
+; 16-bit stereo I2S transmitter, 32 BCLK per frame (PCM510x accepts 32fs).
+; Adapted from pico-extras audio_i2s.pio (BSD-3-Clause, Raspberry Pi Ltd).
+;
+; OUT pin: DIN. Side-set pins: base = BCLK, base+1 = LRCK.
+; Each 32-bit FIFO word = (right << 16) | left, which is exactly how an
+; interleaved int16 L,R buffer looks in little-endian memory. The left
+; sample (low half) is shifted out while LRCK is low, per I2S.
+; PIO clock = 2 x BCLK = 64 x fs.
+
+.program audio_i2s
+.side_set 2
+                    ;        /--- LRCK
+                    ;        |/-- BCLK
+bitloop1:           ;        ||
+    out pins, 1       side 0b10
+    jmp x-- bitloop1  side 0b11
+    out pins, 1       side 0b00
+    set x, 14         side 0b01
+
+bitloop0:
+    out pins, 1       side 0b00
+    jmp x-- bitloop0  side 0b01
+    out pins, 1       side 0b10
+public entry_point:
+    set x, 14         side 0b11

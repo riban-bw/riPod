@@ -1,0 +1,54 @@
+/* Hardware abstraction layer. The portable core (src/core) only talks to the
+ * hardware through these functions. Implementations:
+ *   src/target/   - RP2350 board
+ *   sim/sim_hal.c - desktop simulator                                       */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+/* ---- time ---- */
+uint32_t hal_millis(void);
+void     hal_delay_ms(uint32_t ms);
+void     hal_dmb(void);                 /* memory barrier for cross-core data */
+void     hal_player_yield(void);        /* UI waiting on the player: target
+                                           spins, simulator runs player_task */
+
+/* ---- display: pushes rows [y0, y1) of gfx_fb to the panel ---- */
+void lcd_init(void);
+void lcd_update(int y0, int y1);
+void lcd_backlight(int percent);        /* 0 = off                           */
+void lcd_contrast(int percent);         /* mono LCD only; no-op on TFT       */
+void lcd_sleep(bool sleep);
+
+/* ---- click wheel ---- */
+typedef struct {
+    uint8_t buttons;                    /* BTN_* bitmask (input.h)            */
+    bool    touched;
+    uint8_t pos;                        /* 0..WHEEL_POSITIONS-1 when touched  */
+} wheel_raw_t;
+bool wheel_poll(wheel_raw_t *out);      /* true if a new packet arrived       */
+bool hal_hold_switch(void);             /* true = HOLD engaged                */
+void hal_click(void);                   /* short piezo tick                   */
+
+/* ---- power ---- */
+int  hal_battery_mv(void);
+bool hal_charging(void);
+bool hal_usb_present(void);
+void hal_power_off(void);               /* releases the power latch           */
+void hal_audio_amp(bool on);            /* headphone amp enable               */
+
+/* ---- audio output (stereo interleaved int16) ---- */
+void     audio_init(void);
+void     audio_set_rate(uint32_t hz);   /* call only when queue is empty      */
+int16_t *audio_buffer_get(void);        /* NULL if no free buffer             */
+void     audio_buffer_put(int16_t *buf, int frames);
+int      audio_queued_frames(void);
+void     audio_flush(void);             /* drop everything queued             */
+void     audio_pause(bool pause);
+
+/* ---- USB disk mode (target only; the simulator reports no host) ---- */
+bool usb_host_connected(void);          /* enumerated by a computer           */
+void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */
+bool usb_disk_ejected(void);            /* host issued eject                  */
+bool usb_disk_written(void);            /* host wrote since last enable       */
+void usb_task(void);

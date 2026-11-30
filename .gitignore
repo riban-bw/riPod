@@ -1,0 +1,4 @@
+firmware/build/
+firmware/sim/build-*/
+firmware/third_party/
+*.uf2
