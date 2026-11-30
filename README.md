@@ -1,4 +1,4 @@
-# ipodmicro
+# iPod Click Wheel Micro
 
 A replacement brain for a 2004 iPod Click Wheel (4th gen, A1059). An RP2350
 microcontroller drives the original click wheel. Music lives on a 64 GB
