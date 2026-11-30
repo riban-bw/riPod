@@ -1,4 +1,4 @@
-# ipodmicro firmware
+# iPod Click Wheel Micro firmware
 
 C11, Raspberry Pi Pico SDK 2.x, RP2350.
 

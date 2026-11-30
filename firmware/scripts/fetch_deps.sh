@@ -20,7 +20,7 @@ fi
 # FatFs configuration for this project: long UTF-8 file names, exFAT (64 GB
 # SDXC cards ship exFAT-formatted), thread-safe across both RP2350 cores.
 FFCONF=fatfs/source/ffconf.h
-if ! grep -q "ipodmicro" "$FFCONF"; then
+if ! grep -q "by scripts/fetch_deps.sh" "$FFCONF"; then
   sed -i \
     -e 's/^#define FF_USE_LFN\t\t0/#define FF_USE_LFN\t\t3/' \
     -e 's/^#define FF_LFN_UNICODE\t0/#define FF_LFN_UNICODE\t2/' \
@@ -29,6 +29,6 @@ if ! grep -q "ipodmicro" "$FFCONF"; then
     -e 's/^#define FF_FS_NORTC\t\t0/#define FF_FS_NORTC\t\t1/' \
     -e 's/^#define FF_FS_REENTRANT\t0/#define FF_FS_REENTRANT\t1/' \
     "$FFCONF"
-  echo "/* patched for ipodmicro by scripts/fetch_deps.sh */" >> "$FFCONF"
+  echo "/* patched for iPod Click Wheel Micro by scripts/fetch_deps.sh */" >> "$FFCONF"
 fi
 echo "third_party ready: $(ls)"

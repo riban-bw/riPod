@@ -32,7 +32,7 @@ int main(void)
 {
     board_init();
     stdio_uart_init_full(uart0, 115200, PIN_UART_TX, PIN_UART_RX);
-    printf("\nipodmicro boot\n");
+    printf("\niPod Click Wheel Micro boot\n");
 
     clickwheel_init();
     tusb_init();

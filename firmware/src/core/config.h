@@ -1,7 +1,7 @@
 /* Build-time configuration shared by firmware and simulator. */
 #pragma once
 
-#define FW_NAME     "ipodmicro"
+#define FW_NAME     "iPod Click Wheel Micro"
 #define FW_VERSION  "0.1.0"
 
 /* ---- Display selection -------------------------------------------------

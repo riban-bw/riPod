@@ -1,4 +1,4 @@
-# ipodmicro firmware for the RP2350.
+# iPod Click Wheel Micro firmware for the RP2350.
 #   ./scripts/fetch_deps.sh
 #   cmake -B build -DPICO_BOARD=pico2 [-DLCD=HD66753]
 #   cmake --build build -j       -> build/ipodmicro.uf2
