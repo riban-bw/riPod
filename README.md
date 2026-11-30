@@ -36,6 +36,50 @@ cmake -B build -DPICO_BOARD=pico2 && cmake --build build -j   # needs PICO_SDK_P
 cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc)
 ```
 
+## Simulator
+
+The desktop simulator compiles the real firmware core (`src/core`) under
+AddressSanitizer. It has no window. Instead it plays a script of
+click-wheel actions, saves screenshots as `.ppm` files and writes all
+audio output to `audio_out.wav`.
+
+```sh
+cd firmware/sim
+make                                    # TFT build          -> build-ST7789/ipodsim
+make LCD=HD66753                        # original-LCD build -> build-HD66753/ipodsim
+../tools/make_test_card.sh /tmp/card    # test library (needs sox, oggenc), or use any folder of .ogg/.wav
+./build-ST7789/ipodsim /tmp/card demo.script /tmp/out
+```
+
+Usage is `ipodsim <card_dir> <script> [out_dir]`, and `out_dir` defaults
+to the current directory. The first run scans the library and writes its
+database to `<card_dir>/.ipodmicro`.
+
+To run against an exFAT or FAT32 disk image through FatFs instead of a
+plain folder:
+
+```sh
+make fatsim
+./build-ST7789-fatfs/mkimage /tmp/card.img 64 /tmp/card   # append "fat32" for FAT32
+./build-ST7789-fatfs/ipodsim /tmp/card.img playall.script /tmp/out
+```
+
+Script commands (one per line, `#` starts a comment):
+
+| Command | Effect |
+|---|---|
+| `wait <ms>` | Advance the virtual clock |
+| `scroll <steps>` | Turn the wheel (positive = clockwise) |
+| `click <btn>` | Press a button: `menu`, `play`, `next`, `prev`, `select` |
+| `hold <btn> <ms>` | Press and hold a button |
+| `hold_switch on\|off` | Flip the hold switch |
+| `shot <name>` | Save `<out_dir>/<name>.ppm` |
+| `expect_audio_ms <min>` | Fail if less audio than this was produced |
+
+See `demo.script`, `playall.script` and `sleep.script` for examples.
+`./run_tests.sh [work_dir]` builds every variant and runs all the scripted
+checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
+
 ## Status
 
 | Part | State |
