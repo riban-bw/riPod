@@ -24,18 +24,18 @@ void hal_dmb(void) {}
 void hal_player_yield(void) { player_task(); }
 
 /* ---------------- display ---------------- */
-static int backlight_pct = 80;
+static int  backlight_pct = 80;
+static bool lcd_asleep;
+void (*sim_lcd_hook)(void);
+static void lcd_changed(void) { if (sim_lcd_hook) sim_lcd_hook(); }
 void lcd_init(void) {}
-void lcd_update(int y0, int y1) { (void)y0; (void)y1; }
-void lcd_backlight(int p) { backlight_pct = p; }
+void lcd_update(int y0, int y1) { (void)y0; (void)y1; lcd_changed(); }
+void lcd_backlight(int p) { backlight_pct = p; lcd_changed(); }
 void lcd_contrast(int p) { (void)p; }
-void lcd_sleep(bool s) { (void)s; }
+void lcd_sleep(bool s) { lcd_asleep = s; lcd_changed(); }
 
-void sim_screenshot(const char *path)
+void sim_fb_rgb(uint8_t *rgb, bool show_sleep)
 {
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
     for (int y = 0; y < LCD_H; y++)
         for (int x = 0; x < LCD_W; x++) {
             color_t c = gfx_fb[y][x];
@@ -48,8 +48,19 @@ void sim_screenshot(const char *path)
                 r = g = b = (uint8_t)(lvl * 85);
             }
             if (!backlight_pct) { r /= 4; g /= 4; b /= 4; }
-            fputc(r, f); fputc(g, f); fputc(b, f);
+            if (show_sleep && lcd_asleep) r = g = b = 0;
+            *rgb++ = r; *rgb++ = g; *rgb++ = b;
         }
+}
+
+void sim_screenshot(const char *path)
+{
+    static uint8_t rgb[LCD_W * LCD_H * 3];
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    sim_fb_rgb(rgb, false);
+    fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+    fwrite(rgb, 1, sizeof rgb, f);
     fclose(f);
 }
 
@@ -102,6 +113,7 @@ static uint32_t a_rate = 44100;
 static FILE    *wav;
 static uint32_t wav_frames;
 static double   a_frac;
+void (*sim_audio_sink)(const int16_t *frames, int n, uint32_t rate);
 
 void audio_init(void) {}
 void audio_set_rate(uint32_t hz) { a_rate = hz; printf("[sim] audio rate %u\n", hz); }
@@ -163,6 +175,7 @@ static void audio_consume(uint32_t dt)
         int avail = alen[a_tail] - a_consumed;
         int n = want < avail ? want : avail;
         if (wav) fwrite(abuf[a_tail] + 2 * a_consumed, 4, (size_t)n, wav);
+        if (sim_audio_sink) sim_audio_sink(abuf[a_tail] + 2 * a_consumed, n, a_rate);
         wav_frames += (uint32_t)n;
         a_consumed += n;
         want -= n;

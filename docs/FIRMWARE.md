@@ -63,8 +63,17 @@ cd firmware/sim
 make                     # TFT build      -> build-ST7789/ipodsim
 make LCD=HD66753         # mono LCD build -> build-HD66753/ipodsim
 make fatsim              # FatFs + disk image build, plus mkimage
+make gui                 # interactive SDL2 window -> build-ST7789/ipodsim-gui
 ./run_tests.sh /tmp/ipt  # needs sox + oggenc to generate the test card
 ```
+
+`ipodsim-gui` (`sim/sim_gui.c`) runs the same core in an SDL2 window
+with live audio and keyboard input; the README lists its key bindings.
+It shares `sim_hal.c` with the scripted build through two hooks:
+`sim_lcd_hook` (called on every `lcd_update`, so the window keeps
+refreshing during a blocking library scan) and `sim_audio_sink` (receives
+frames as the virtual clock consumes them). `run_tests.sh` does not build
+it, so the tests do not need SDL.
 
 The simulator compiles `src/core` and Tremor unchanged (with
 AddressSanitizer). It replaces the HAL with a virtual clock, scripted wheel

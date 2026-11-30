@@ -39,9 +39,50 @@ cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc
 ## Simulator
 
 The desktop simulator compiles the real firmware core (`src/core`) under
-AddressSanitizer. It has no window. Instead it plays a script of
-click-wheel actions, saves screenshots as `.ppm` files and writes all
-audio output to `audio_out.wav`.
+AddressSanitizer. It comes in two forms: an interactive window you drive
+from the keyboard, and a headless version that plays a script of
+click-wheel actions for automated tests.
+
+### Interactive
+
+Needs SDL2 (`sudo apt install libsdl2-dev` on Debian/Ubuntu,
+`brew install sdl2` on macOS).
+
+```sh
+cd firmware/sim
+make gui                                # TFT -> build-ST7789/ipodsim-gui
+make gui LCD=HD66753                    # original LCD -> build-HD66753/ipodsim-gui
+../tools/make_test_card.sh /tmp/card    # or use any folder of .ogg/.wav files
+./build-ST7789/ipodsim-gui /tmp/card
+```
+
+Usage is `ipodsim-gui [-s scale] [-m] <card_dir> [shot_dir]`. `-s` sets
+the integer window scale (default 2 for the TFT, 4 for the original LCD)
+and `-m` mutes audio. `make fatgui` builds
+`build-ST7789-fatfs/ipodsim-gui`, which takes an exFAT/FAT32 disk image
+instead of a folder.
+
+| Key | Click wheel |
+|---|---|
+| Up / Down, `k` / `j`, mouse wheel | Turn the wheel (hold a key to accelerate) |
+| Enter | Select (centre button) |
+| Esc, Backspace, `m` | Menu |
+| Space, `p` | Play/Pause (hold 2 s to sleep) |
+| Left / Right | Previous / Next (hold to seek) |
+| `h` | Toggle the hold switch |
+| `s`, F12 | Save a screenshot to `shot_dir/shot-NNN.ppm` |
+| `q`, Ctrl+Q | Quit |
+
+Keys map to real button presses and releases, so long presses behave as
+they do on the device. Simulated time follows the wall clock and audio
+plays through your speakers. As on the device, the resume point is saved
+only when you put the player to sleep (hold Play), not when you quit.
+
+### Scripted
+
+The headless simulator has no window. It plays a script of click-wheel
+actions, saves screenshots as `.ppm` files and writes all audio output to
+`audio_out.wav`.
 
 ```sh
 cd firmware/sim

@@ -1,4 +1,5 @@
 # Desktop simulator build: `make` (TFT) or `make LCD=HD66753` (mono LCD).
+# `make gui` / `make fatgui` add the interactive SDL2 window (needs libsdl2-dev).
 LCD ?= ST7789
 CC      ?= cc
 TREMOR  := ../third_party/tremor
@@ -65,6 +66,24 @@ $(FBUILD)/ipodsim: $(filter-out $(BUILD)/sim_hal.o $(BUILD)/sim_main.o,$(OBJS)) 
 
 fatsim: $(FBUILD)/ipodsim $(FBUILD)/mkimage
 .PHONY: fatsim
+
+# ---- Interactive SDL2 frontend ----
+SDL_CFLAGS = $(shell pkg-config --cflags sdl2 2>/dev/null || sdl2-config --cflags)
+SDL_LIBS   = $(shell pkg-config --libs sdl2 2>/dev/null || sdl2-config --libs)
+
+$(BUILD)/sim_gui.o: sim_gui.c sim.h | $(BUILD)
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -c -o $@ $<
+$(BUILD)/ipodsim-gui: $(filter-out $(BUILD)/sim_main.o,$(OBJS)) $(BUILD)/sim_gui.o
+	$(CC) $(CFLAGS) -o $@ $^ $(SDL_LIBS) -lm
+$(FBUILD)/sim_gui.o: sim_gui.c sim.h
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DSIM_FATFS -c -o $@ $<
+$(FBUILD)/ipodsim-gui: $(filter-out $(BUILD)/sim_hal.o $(BUILD)/sim_main.o,$(OBJS)) \
+                       $(FBUILD)/sim_hal.o $(FBUILD)/sim_gui.o $(FBUILD)/vfs_fatfs.o $(FAT_OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(SDL_LIBS) -lm
+
+gui: $(BUILD)/ipodsim-gui
+fatgui: $(FBUILD)/ipodsim-gui $(FBUILD)/mkimage
+.PHONY: gui fatgui
 
 clean:
 	rm -rf build-*
