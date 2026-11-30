@@ -29,6 +29,6 @@ if ! grep -q "by scripts/fetch_deps.sh" "$FFCONF"; then
     -e 's/^#define FF_FS_NORTC\t\t0/#define FF_FS_NORTC\t\t1/' \
     -e 's/^#define FF_FS_REENTRANT\t0/#define FF_FS_REENTRANT\t1/' \
     "$FFCONF"
-  echo "/* patched for iPod Click Wheel Micro by scripts/fetch_deps.sh */" >> "$FFCONF"
+  echo "/* patched for ribanPod by scripts/fetch_deps.sh */" >> "$FFCONF"
 fi
 echo "third_party ready: $(ls)"

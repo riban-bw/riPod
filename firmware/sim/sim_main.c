@@ -2,6 +2,9 @@
  *
  *   ipodsim <card_dir> <script> [out_dir]
  *
+ * The screen shown during each blocking delay of a second or more (the
+ * splash at startup and wake) is saved as <out_dir>/splash_N.ppm.
+ *
  * Script commands (one per line, '#' comments):
  *   wait <ms>                 advance time
  *   scroll <steps>            spin the wheel (+ clockwise, - counter)
@@ -45,6 +48,16 @@ static uint8_t btn(const char *s)
     exit(2);
 }
 
+static const char *out_dir;
+static void delay_shot(uint32_t ms)
+{
+    static int n;
+    char path[512];
+    if (ms < 1000) return;
+    snprintf(path, sizeof path, "%s/splash_%d.ppm", out_dir, ++n);
+    sim_screenshot(path);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -57,6 +70,8 @@ int main(int argc, char **argv)
 #endif
     const char *out = argc > 3 ? argv[3] : ".";
     mkdir(out, 0755);
+    out_dir = out;
+    sim_delay_hook = delay_shot;
     FILE *sf = fopen(argv[2], "r");
     if (!sf) { perror(argv[2]); return 2; }
 

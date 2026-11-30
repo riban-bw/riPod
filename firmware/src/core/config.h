@@ -1,7 +1,7 @@
 /* Build-time configuration shared by firmware and simulator. */
 #pragma once
 
-#define FW_NAME     "iPod Click Wheel Micro"
+#define FW_NAME     "ribanPod"
 #define FW_VERSION  "0.1.0"
 
 /* ---- Display selection -------------------------------------------------
@@ -42,7 +42,15 @@
 #define VOLUME_STEPS       32       /* 0 = mute, 32 = 0 dB, 1.5 dB per step  */
 
 /* ---- Library ------------------------------------------------------------- */
-#define LIB_DIR            "/.ipodmicro"
+#define LIB_DIR            "/.ribanpod"
+#define LIB_DIR_OLD        "/.ipodmicro"   /* renamed to LIB_DIR at boot     */
+
+/* ---- Splash screen (startup and wake) ------------------------------------
+ * Up to SPLASH_LINES lines of text from SPLASH_FILE on the card; FW_NAME if
+ * the file is missing or blank.                                            */
+#define SPLASH_FILE        "/splash.txt"
+#define SPLASH_LINES       4
+#define SPLASH_MS          1500     /* minimum time on screen                */
 #define LIB_MAX_TRACKS     30000    /* track ids are uint16                  */
 #define LIB_SCAN_MAX_DEPTH 8
 #ifndef LIB_SORT_CHUNK

@@ -8,8 +8,14 @@
  * timer pulls PCM out of the audio ring (audio_pull), encodes it to SBC and
  * sends it when the link is ready, following BTstack's a2dp_source_demo.
  *
- * Not implemented: AVRCP (headset buttons and absolute volume), and
- * headset-initiated reconnection (the player always initiates). */
+ * AVRCP: as target, the headset's play/pause/next/previous/seek buttons are
+ * queued for the UI loop (bt_command) and the headset can read the track
+ * metadata and play status. As controller, the player sets the headset's
+ * absolute volume and follows changes made on the headset, if the headset
+ * supports it (bt_abs_volume); otherwise volume stays in software.
+ *
+ * Not implemented: headset-initiated reconnection (the player always
+ * initiates), AVRCP browsing and cover art. */
 #include <stdio.h>
 #include <string.h>
 #include "audio_sink.h"
@@ -65,6 +71,23 @@ static struct {
     bool     ready_to_send;
     uint32_t rtp_ts;
 } tx;
+
+/* AVRCP */
+static uint8_t  sdp_avrcp_tg_buf[200], sdp_avrcp_ct_buf[200];
+static uint16_t avrcp_cid;
+static bool     abs_ok;                 /* headset supports absolute volume */
+static int      hs_abs = -1;            /* headset volume 0..127, -1 unknown */
+static int      want_vol = -1;          /* player volume to send            */
+static int      hs_vol_report = -1;     /* headset change for the UI        */
+static uint8_t  cmdq[8], cmd_head, cmd_tail;
+
+static struct {                         /* metadata the headset can read */
+    avrcp_track_t track;
+    char     title[80], artist[64], album[64], genre[1];
+    uint32_t tracks;
+    uint8_t  status;                    /* avrcp_playback_status_t */
+    uint32_t pos_ms, pos_at;
+} np;
 
 static btstack_packet_callback_registration_t hci_cb;
 
@@ -214,8 +237,17 @@ static void start_connect(const bd_addr_t a)
     }
 }
 
+static void avrcp_gone(void)
+{
+    avrcp_cid = 0;
+    abs_ok = false;
+    hs_abs = -1;
+}
+
 static void connection_gone(void)
 {
+    if (avrcp_cid) avrcp_disconnect(avrcp_cid);
+    avrcp_gone();
     timer_stop();
     set_sink(false);
     a2dp_cid = 0;
@@ -261,6 +293,10 @@ static void a2dp_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16
             break;
         }
         a2dp_cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(packet);
+        /* Most headsets open AVRCP themselves; this covers the rest. If
+         * theirs arrives first, BTstack refuses ours and keeps theirs. */
+        if (!avrcp_cid && avrcp_connect(cur_addr, &avrcp_cid) != ERROR_CODE_SUCCESS)
+            avrcp_cid = 0;
         break;
     case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION:
         configure_sbc(packet);
@@ -314,6 +350,138 @@ static void a2dp_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16
         printf("bt: disconnected\n");
         connection_gone();
         break;
+    default:
+        break;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* AVRCP                                                               */
+/* ------------------------------------------------------------------ */
+
+/* Player volume 0..VOLUME_STEPS <-> AVRCP absolute volume 0..127. The pair
+ * round-trips exactly, so a value never bounces between the two. */
+static int to_abs(int v)   { return v * 127 / VOLUME_STEPS; }
+static int from_abs(int a) { return (a * VOLUME_STEPS + 63) / 127; }
+
+static void push_volume(void)
+{
+    if (!avrcp_cid || !abs_ok || want_vol < 0) return;
+    if (hs_abs >= 0 && from_abs(hs_abs) == want_vol) return;
+    if (avrcp_controller_set_absolute_volume(avrcp_cid, (uint8_t)to_abs(want_vol)) == ERROR_CODE_SUCCESS)
+        hs_abs = to_abs(want_vol);
+}
+
+static void push_now_playing(void)
+{
+    if (!avrcp_cid) return;
+    avrcp_target_set_now_playing_info(avrcp_cid, &np.track, (uint16_t)btstack_min(np.tracks, 0xFFFF));
+    avrcp_target_set_playback_status(avrcp_cid, (avrcp_playback_status_t)np.status);
+}
+
+static void queue_cmd(bt_cmd_t c)
+{
+    uint8_t next = (uint8_t)((cmd_head + 1) % sizeof cmdq);
+    if (next == cmd_tail) return;                  /* full: drop */
+    cmdq[cmd_head] = (uint8_t)c;
+    cmd_head = next;
+}
+
+static void avrcp_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+    (void)channel; (void)size;
+    if (type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
+    bd_addr_t a;
+    switch (hci_event_avrcp_meta_get_subevent_code(packet)) {
+    case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED: {
+        uint16_t cid = avrcp_subevent_connection_established_get_avrcp_cid(packet);
+        if (avrcp_subevent_connection_established_get_status(packet) != ERROR_CODE_SUCCESS) {
+            if (cid == avrcp_cid) avrcp_gone();
+            break;
+        }
+        avrcp_subevent_connection_established_get_bd_addr(packet, a);
+        if (!have_cur || bd_addr_cmp(a, cur_addr)) {   /* not our headset */
+            avrcp_disconnect(cid);
+            break;
+        }
+        avrcp_cid = cid;
+        avrcp_target_support_event(cid, AVRCP_NOTIFICATION_EVENT_PLAYBACK_STATUS_CHANGED);
+        avrcp_target_support_event(cid, AVRCP_NOTIFICATION_EVENT_TRACK_CHANGED);
+        push_now_playing();
+        /* Accepted only by headsets with absolute volume; the reply (and
+         * the headset's current volume) arrives in avrcp_ct_handler. */
+        avrcp_controller_enable_notification(cid, AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);
+        printf("bt: AVRCP connected\n");
+        break;
+    }
+    case AVRCP_SUBEVENT_CONNECTION_RELEASED:
+        if (avrcp_subevent_connection_released_get_avrcp_cid(packet) == avrcp_cid) avrcp_gone();
+        break;
+    default:
+        break;
+    }
+}
+
+/* Target role: commands from the headset. */
+static void avrcp_tg_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+    (void)channel; (void)size;
+    if (type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
+    switch (hci_event_avrcp_meta_get_subevent_code(packet)) {
+    case AVRCP_SUBEVENT_PLAY_STATUS_QUERY: {
+        uint32_t pos = np.pos_ms;
+        if (np.status == AVRCP_PLAYBACK_STATUS_PLAYING) pos += btstack_run_loop_get_time_ms() - np.pos_at;
+        if (np.track.song_length_ms && pos > np.track.song_length_ms) pos = np.track.song_length_ms;
+        avrcp_target_play_status(avrcp_cid, np.track.song_length_ms, pos, (avrcp_playback_status_t)np.status);
+        break;
+    }
+    case AVRCP_SUBEVENT_OPERATION: {
+        if (!avrcp_subevent_operation_get_button_pressed(packet)) break;   /* ignore releases */
+        bt_cmd_t c = BT_CMD_NONE;
+        switch (avrcp_subevent_operation_get_operation_id(packet)) {
+        case AVRCP_OPERATION_ID_PLAY:         c = BT_CMD_PLAY; break;
+        case AVRCP_OPERATION_ID_PAUSE:        c = BT_CMD_PAUSE; break;
+        case AVRCP_OPERATION_ID_STOP:         c = BT_CMD_STOP; break;
+        case AVRCP_OPERATION_ID_FORWARD:      c = BT_CMD_NEXT; break;
+        case AVRCP_OPERATION_ID_BACKWARD:     c = BT_CMD_PREV; break;
+        case AVRCP_OPERATION_ID_FAST_FORWARD: c = BT_CMD_FFWD; break;
+        case AVRCP_OPERATION_ID_REWIND:       c = BT_CMD_REWIND; break;
+        case AVRCP_OPERATION_ID_VOLUME_UP:    c = BT_CMD_VOL_UP; break;
+        case AVRCP_OPERATION_ID_VOLUME_DOWN:  c = BT_CMD_VOL_DOWN; break;
+        default: break;
+        }
+        if (c != BT_CMD_NONE) queue_cmd(c);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* Controller role: the headset's absolute volume. */
+static void avrcp_ct_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+    (void)channel; (void)size;
+    if (type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
+    switch (hci_event_avrcp_meta_get_subevent_code(packet)) {
+    case AVRCP_SUBEVENT_NOTIFICATION_STATE:
+        if (avrcp_subevent_notification_state_get_event_id(packet) == AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED &&
+            avrcp_subevent_notification_state_get_status(packet) == ERROR_CODE_SUCCESS &&
+            avrcp_subevent_notification_state_get_enabled(packet)) {
+            abs_ok = true;
+            printf("bt: headset has absolute volume\n");
+        }
+        break;
+    case AVRCP_SUBEVENT_NOTIFICATION_VOLUME_CHANGED: {
+        /* The first report (interim) is the headset's current volume; later
+         * ones are changes made on the headset. Either way the player
+         * adopts it, so the headset keeps the level it was left at. */
+        int abs_v = avrcp_subevent_notification_volume_changed_get_absolute_volume(packet);
+        if (abs_v == hs_abs) break;                    /* echo of ours */
+        hs_abs = abs_v;
+        want_vol = hs_vol_report = from_abs(abs_v);
+        break;
+    }
     default:
         break;
     }
@@ -398,6 +566,25 @@ void bt_init(void)
                                   AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
     sdp_register_service(sdp_a2dp_buf);
 
+    avrcp_init();
+    avrcp_register_packet_handler(avrcp_handler);
+    avrcp_target_init();
+    avrcp_target_register_packet_handler(avrcp_tg_handler);
+    avrcp_controller_init();
+    avrcp_controller_register_packet_handler(avrcp_ct_handler);
+    /* Target: Category 1 (player), takes play/pause etc. Controller:
+     * Category 2 (monitor/amplifier), needed to set absolute volume. */
+    avrcp_target_create_sdp_record(sdp_avrcp_tg_buf, sdp_create_service_record_handle(),
+                                   AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER, NULL, NULL);
+    sdp_register_service(sdp_avrcp_tg_buf);
+    avrcp_controller_create_sdp_record(sdp_avrcp_ct_buf, sdp_create_service_record_handle(),
+                                       AVRCP_FEATURE_MASK_CATEGORY_MONITOR_OR_AMPLIFIER, NULL, NULL);
+    sdp_register_service(sdp_avrcp_ct_buf);
+    np.track.title = np.title;
+    np.track.artist = np.artist;
+    np.track.album = np.album;
+    np.track.genre = np.genre;
+
     gap_set_local_name(FW_NAME);
     gap_set_class_of_device(0x20041C);         /* Audio service, A/V: portable audio */
     gap_discoverable_control(0);
@@ -422,6 +609,8 @@ void bt_enable(bool on)
             if (scanning) gap_inquiry_stop();
             scanning = naming = false;
             if (a2dp_cid) a2dp_source_disconnect(a2dp_cid);
+            if (avrcp_cid) avrcp_disconnect(avrcp_cid);
+            avrcp_gone();
             timer_stop();
             set_sink(false);
             a2dp_cid = 0;
@@ -495,4 +684,63 @@ bool bt_connected_addr(uint8_t addr[6])
     if (ok) memcpy(addr, cur_addr, 6);
     UNLOCK();
     return ok;
+}
+
+bt_cmd_t bt_command(void)
+{
+    bt_cmd_t c = BT_CMD_NONE;
+    LOCK();
+    if (cmd_tail != cmd_head) {
+        c = (bt_cmd_t)cmdq[cmd_tail];
+        cmd_tail = (uint8_t)((cmd_tail + 1) % sizeof cmdq);
+    }
+    UNLOCK();
+    return c;
+}
+
+bool bt_abs_volume(void) { return abs_ok; }
+
+void bt_set_volume(int v)
+{
+    LOCK();
+    want_vol = v;
+    push_volume();
+    UNLOCK();
+}
+
+int bt_headset_volume(void)
+{
+    LOCK();
+    int v = hs_vol_report;
+    hs_vol_report = -1;
+    UNLOCK();
+    return v;
+}
+
+void bt_now_playing(uint32_t track_seq, const char *title, const char *artist,
+                    const char *album, uint32_t track_no, uint32_t tracks, uint32_t len_ms)
+{
+    LOCK();
+    snprintf(np.title, sizeof np.title, "%s", title);
+    snprintf(np.artist, sizeof np.artist, "%s", artist);
+    snprintf(np.album, sizeof np.album, "%s", album);
+    memset(np.track.track_id, track_no ? 0 : 0xFF, 8);    /* FF..FF: none */
+    if (track_no) big_endian_store_32(np.track.track_id, 4, track_seq);
+    np.track.track_nr = (uint16_t)btstack_min(track_no, 0xFFFF);
+    np.track.song_length_ms = len_ms;
+    np.tracks = tracks;
+    push_now_playing();
+    UNLOCK();
+}
+
+void bt_play_status(int pstate, uint32_t pos_ms)
+{
+    static const uint8_t map[] = { AVRCP_PLAYBACK_STATUS_STOPPED, AVRCP_PLAYBACK_STATUS_PLAYING,
+                                   AVRCP_PLAYBACK_STATUS_PAUSED };
+    LOCK();
+    np.status = pstate >= 0 && pstate < 3 ? map[pstate] : AVRCP_PLAYBACK_STATUS_STOPPED;
+    np.pos_ms = pos_ms;
+    np.pos_at = btstack_run_loop_get_time_ms();
+    if (avrcp_cid) avrcp_target_set_playback_status(avrcp_cid, (avrcp_playback_status_t)np.status);
+    UNLOCK();
 }

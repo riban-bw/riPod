@@ -64,6 +64,21 @@ void       bt_connect(const uint8_t addr[6]);  /* pairs if needed          */
 void       bt_disconnect(void);
 bool       bt_connected_addr(uint8_t addr[6]); /* connecting or connected */
 
+/* AVRCP remote control, while connected. Volumes are 0..VOLUME_STEPS. */
+typedef enum {
+    BT_CMD_NONE, BT_CMD_PLAY, BT_CMD_PAUSE, BT_CMD_STOP, BT_CMD_NEXT,
+    BT_CMD_PREV, BT_CMD_FFWD, BT_CMD_REWIND, BT_CMD_VOL_UP, BT_CMD_VOL_DOWN,
+} bt_cmd_t;
+bt_cmd_t   bt_command(void);                   /* next headset button press */
+bool       bt_abs_volume(void);                /* headset sets the volume  */
+void       bt_set_volume(int v);               /* sent if bt_abs_volume()  */
+int        bt_headset_volume(void);            /* changed on the headset
+                                                  since last call, or -1   */
+void       bt_now_playing(uint32_t track_seq, const char *title,
+                          const char *artist, const char *album,
+                          uint32_t track_no, uint32_t tracks, uint32_t len_ms);
+void       bt_play_status(int pstate, uint32_t pos_ms); /* pstate_t        */
+
 /* ---- USB disk mode (target only; the simulator reports no host) ---- */
 bool usb_host_connected(void);          /* enumerated by a computer           */
 void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */

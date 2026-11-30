@@ -1,4 +1,4 @@
-# iPod Click Wheel Micro firmware
+# ribanPod firmware
 
 C11. Two targets: RP2350 (Raspberry Pi Pico SDK 2.x) and ESP32-S3
 (ESP-IDF 5.3 or later, see [ESP32-S3 build](#esp32-s3-build)).
@@ -48,7 +48,7 @@ cmake -B build -DPICO_BOARD=pico2              # add -DLCD=HD66753 for the origi
 # or, with Bluetooth audio:
 # cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON
 cmake --build build -j
-# hold BOOTSEL, plug in USB, copy build/ipodmicro.uf2 to the RP2350 drive
+# hold BOOTSEL, plug in USB, copy build/ribanpod.uf2 to the RP2350 drive
 ```
 
 Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
@@ -94,9 +94,23 @@ the menu stays hidden.
 * **Memory:** BTstack, the SBC encoder and the CYW43 driver add roughly
   40–60 KB of RAM, which leaves little headroom next to the budget below
   when Tremor's heap is large. Measure on hardware.
-* **Not implemented:** AVRCP (headset buttons and absolute volume; volume
-  is applied in software as for the wired output), and reconnection
-  started by the headset.
+* **Remote control (AVRCP):**
+  * The headset's play, pause, stop, next, previous and fast-forward/rewind
+    buttons control the player (fast-forward and rewind seek 5 s per
+    press).
+  * Track title, artist, album, track number and play status go to the
+    headset, for car stereos and other devices with a display.
+  * **Absolute volume:** if the headset supports it, the player sends
+    audio at full level and the wheel sets the headset's own volume.
+    Volume changes made on the headset show on the player. On connect, the
+    player adopts the headset's current volume, and the wired volume comes
+    back after disconnecting. Headsets without absolute volume keep
+    software volume, and their volume buttons step it by 3 dB.
+  * The BTstack side runs in the BTstack context. Commands are queued and
+    the UI loop acts on them (`bt_poll()` in `app.c`), so the player is
+    only touched from the UI context.
+* **Not implemented:** reconnection started by the headset, and AVRCP
+  browsing and cover art.
 
 ## ESP32-S3 build
 
@@ -188,6 +202,11 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
   FAT32** disk images;
 * the Bluetooth menu (on, search, connect, disconnect) against two
   simulated headsets (`bt.script`); the simulator always reports a radio;
+* the splash screen read from `splash.txt`, at startup and wake (the
+  scripted simulator saves the screen shown during each blocking delay of
+  1 s or more as `splash_N.ppm`);
+* AVRCP (`avrcp.script`): headset buttons, absolute volume both ways, and
+  the track and play status reported to the headset;
 * the 160×128 4-gray build.
 
 `sim/build-*-fatfs/mkimage card.img 1024 ~/Music` builds an exFAT (or
@@ -223,7 +242,7 @@ and each core has its own file handles (lib_handle_t).
 
 The first boot (or Settings → Rescan Library, or a write from USB disk
 mode) walks the card. It indexes `.ogg`, `.oga` and `.wav` files and
-writes `/.ipodmicro/`:
+writes `/.ribanpod/`:
 
 | File | Content |
 |---|---|
@@ -273,6 +292,26 @@ writes `/.ipodmicro/`:
 | ⏭ / ⏮ | Next / previous (previous restarts the song after 3 s) | same |
 | ⏭ / ⏮, hold | Fast-forward / rewind with increasing speed | same |
 | HOLD switch | Ignores all input; lock icon in the title bar | same |
+
+## Splash screen
+
+`ui_splash()` draws a splash at startup (after the card mounts, since it
+reads the card) and on wake. It stays up for at least `SPLASH_MS`
+(1.5 s), overlapping the library load. The text comes from `/splash.txt`
+on the card:
+
+* up to `SPLASH_LINES` (4) lines; the first in the large Now Playing
+  font, the rest in the menu font, all centred;
+* UTF-8 (a BOM is skipped), with LF or CRLF line endings; spaces around each
+  line are trimmed, blank lines at the start and end are dropped, and
+  blank lines in between are kept as gaps;
+* only the first 255 bytes are read, and long lines are cut off at the
+  screen edge;
+* a missing or blank file gives `FW_NAME` ("ribanPod").
+
+The library folder was renamed from `/.ipodmicro` to `/.ribanpod` along
+with the rebrand. At boot, `app_init()` renames an old folder if there is
+no new one, so settings and the library database carry over.
 
 ## Not implemented yet / ideas
 

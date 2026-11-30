@@ -1,7 +1,7 @@
 /* BTstack configuration for the Bluetooth (Pico 2 W) build, based on
  * pico-examples' pico_w/bt/config/btstack_config.h for SDK 2.1.1. Only the
- * A2DP source (AVDTP + L2CAP + SDP) is used, but the Pico SDK compiles every
- * Classic profile, so the pool sizes match the example's. */
+ * A2DP source and AVRCP target + controller are used, but the Pico SDK
+ * compiles every Classic profile, so the pool sizes follow the example's. */
 #ifndef BTSTACK_CONFIG_H
 #define BTSTACK_CONFIG_H
 
@@ -28,7 +28,7 @@
 #define MAX_NR_HID_HOST_CONNECTIONS 1
 #define MAX_NR_HIDS_CLIENTS 1
 #define MAX_NR_HFP_CONNECTIONS 1
-#define MAX_NR_L2CAP_CHANNELS 4
+#define MAX_NR_L2CAP_CHANNELS 6       /* AVDTP x2, AVRCP, SDP client, spare */
 #define MAX_NR_L2CAP_SERVICES 3
 #define MAX_NR_RFCOMM_CHANNELS 1
 #define MAX_NR_RFCOMM_MULTIPLEXERS 1

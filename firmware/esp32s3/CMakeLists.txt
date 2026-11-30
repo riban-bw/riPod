@@ -1,4 +1,4 @@
-# iPod Click Wheel Micro firmware for the ESP32-S3 (ESP-IDF 5.3 or later).
+# ribanPod firmware for the ESP32-S3 (ESP-IDF 5.3 or later).
 #   ../scripts/fetch_deps.sh
 #   idf.py set-target esp32s3
 #   idf.py build flash monitor
@@ -14,4 +14,4 @@ endif ()
 set(COMPONENTS main)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(ipodmicro)
+project(ribanpod)

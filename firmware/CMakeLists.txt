@@ -1,13 +1,13 @@
-# iPod Click Wheel Micro firmware for the RP2350.
+# ribanPod firmware for the RP2350.
 #   ./scripts/fetch_deps.sh
 #   cmake -B build -DPICO_BOARD=pico2 [-DLCD=HD66753]
 #   cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON     (Bluetooth audio)
-#   cmake --build build -j       -> build/ipodmicro.uf2
+#   cmake --build build -j       -> build/ribanpod.uf2
 cmake_minimum_required(VERSION 3.13)
 
 set(PICO_BOARD pico2 CACHE STRING "Board (pico2 for bring-up; custom board uses the same RP2350A)")
 include(pico_sdk_import.cmake)
-project(ipodmicro C CXX ASM)
+project(ribanpod C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
@@ -52,15 +52,15 @@ set(TREMOR_SRC
     ${TREMOR}/vorbisfile.c)
 set(FATFS_SRC ${FATFS}/ff.c ${FATFS}/ffunicode.c)
 
-add_executable(ipodmicro ${CORE_SRC} ${TARGET_SRC} ${TREMOR_SRC} ${FATFS_SRC})
+add_executable(ribanpod ${CORE_SRC} ${TARGET_SRC} ${TREMOR_SRC} ${FATFS_SRC})
 
-pico_generate_pio_header(ipodmicro ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.pio)
-pico_generate_pio_header(ipodmicro ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
+pico_generate_pio_header(ribanpod ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.pio)
+pico_generate_pio_header(ribanpod ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
 
-target_include_directories(ipodmicro PRIVATE
+target_include_directories(ribanpod PRIVATE
     src/core src/target ${TREMOR} ${FATFS})
 
-target_compile_definitions(ipodmicro PRIVATE
+target_compile_definitions(ribanpod PRIVATE
     DISPLAY_${LCD}=1
     HAVE_ALLOCA_H=1
     PICO_STACK_SIZE=0x4000          # core 0: directory walk + UI
@@ -68,22 +68,22 @@ target_compile_definitions(ipodmicro PRIVATE
     PICO_DEFAULT_UART_RX_PIN=1)
 
 if (BLUETOOTH)
-    target_compile_definitions(ipodmicro PRIVATE BLUETOOTH=1)
-    target_include_directories(ipodmicro PRIVATE src/target/bt)    # btstack_config.h
-    target_link_libraries(ipodmicro
+    target_compile_definitions(ribanpod PRIVATE BLUETOOTH=1)
+    target_include_directories(ribanpod PRIVATE src/target/bt)    # btstack_config.h
+    target_link_libraries(ribanpod
         pico_cyw43_arch_threadsafe_background
         pico_btstack_classic pico_btstack_sbc_encoder pico_btstack_cyw43
         pico_flash)
 endif ()
 
-target_compile_options(ipodmicro PRIVATE -O2 -Wall -Wno-unused-parameter)
+target_compile_options(ribanpod PRIVATE -O2 -Wall -Wno-unused-parameter)
 set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} PROPERTIES COMPILE_OPTIONS "-w")
 
-target_link_libraries(ipodmicro
+target_link_libraries(ribanpod
     pico_stdlib pico_multicore
     hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc hardware_clocks
     tinyusb_device)
 
-pico_enable_stdio_uart(ipodmicro 1)
-pico_enable_stdio_usb(ipodmicro 0)
-pico_add_extra_outputs(ipodmicro)
+pico_enable_stdio_uart(ribanpod 1)
+pico_enable_stdio_usb(ribanpod 0)
+pico_add_extra_outputs(ribanpod)

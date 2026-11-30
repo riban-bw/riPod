@@ -1,4 +1,4 @@
-# iPod Click Wheel Micro hardware design
+# ribanPod hardware design
 
 A replacement logic board for an iPod Click Wheel (4th generation, model
 A1059, 2004). It reuses the enclosure, click wheel, battery, hold switch and
@@ -369,7 +369,7 @@ remote-connector contacts). Use the multimeter only:
 
 Bring-up order:
 
-1. **UART banner.** Flash `ipodmicro.uf2` and confirm "iPod Click Wheel Micro boot" on
+1. **UART banner.** Flash `ribanpod.uf2` and confirm "ribanPod boot" on
    GP0.
 2. **Display.** You should see the white boot screen, then the "No card" or
    menu screen. If the image is mirrored or rotated, adjust `LCD_MADCTL`.

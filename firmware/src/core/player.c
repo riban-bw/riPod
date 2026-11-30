@@ -100,8 +100,11 @@ static uint32_t order(uint32_t k)
     return p == info.slot ? feistel(0, n, info.seed) : p;
 }
 
+static volatile bool unity_gain;
+
 static void apply_volume(int16_t *b, int frames)
 {
+    if (unity_gain) return;
     int g = gain_q15[volume];
     if (g >= 32767) return;
     for (int i = 0; i < frames * 2; i++) b[i] = (int16_t)((b[i] * g) >> 15);
@@ -333,6 +336,7 @@ void player_set_volume(int v)
     volume = v < 0 ? 0 : v > VOLUME_STEPS ? VOLUME_STEPS : v;
 }
 int player_get_volume(void) { return volume; }
+void player_set_unity_gain(bool on) { unity_gain = on; }
 
 void player_shutdown(void)
 {

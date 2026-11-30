@@ -19,7 +19,8 @@ const char *sim_root = ".";
 
 /* ---------------- time ---------------- */
 uint32_t hal_millis(void) { return vclock; }
-void hal_delay_ms(uint32_t ms) { vclock += ms; }
+void (*sim_delay_hook)(uint32_t ms);
+void hal_delay_ms(uint32_t ms) { if (sim_delay_hook) sim_delay_hook(ms); vclock += ms; }
 void hal_dmb(void) {}
 void hal_player_yield(void) { player_task(); }
 

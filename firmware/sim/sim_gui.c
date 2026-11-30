@@ -78,6 +78,17 @@ static void lcd_hook(void)
     present();
 }
 
+/* Blocking delays in the firmware (splash, "Goodbye") take real time. */
+static void delay_hook(uint32_t ms)
+{
+    present();
+    for (uint32_t end = SDL_GetTicks() + ms; !quit && (int32_t)(end - SDL_GetTicks()) > 0; ) {
+        SDL_PumpEvents();
+        if (SDL_HasEvent(SDL_QUIT)) exit(0);
+        SDL_Delay(10);
+    }
+}
+
 /* ---------------- audio ---------------- */
 static SDL_AudioDeviceID adev;
 static uint32_t          arate;
@@ -238,6 +249,7 @@ int main(int argc, char **argv)
     fputs(help, stdout);
 
     sim_lcd_hook = lcd_hook;
+    sim_delay_hook = delay_hook;
     if (!mute) sim_audio_sink = audio_sink;
     player_init();
     audio_init();

@@ -36,6 +36,8 @@ void player_seek_rel(int32_t ms);
 void player_seek_to(uint32_t ms);
 void player_set_volume(int v);             /* 0..VOLUME_STEPS */
 int  player_get_volume(void);
+void player_set_unity_gain(bool on);       /* ignore the volume: a Bluetooth
+                                              headset applies it instead */
 void player_set_repeat(repeat_t r);
 void player_set_shuffle(bool on);          /* reshuffles the current queue */
 void player_shutdown(void);                /* blocks until stopped and the

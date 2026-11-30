@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include "app.h"
 #include "board.h"
+#include "config.h"
 #include "hal.h"
 #include "player.h"
 #include "pico/multicore.h"
@@ -41,7 +42,7 @@ int main(void)
 {
     board_init();
     stdio_uart_init_full(uart0, 115200, PIN_UART_TX, PIN_UART_RX);
-    printf("\niPod Click Wheel Micro boot\n");
+    printf("\n" FW_NAME " boot\n");
 
     clickwheel_init();
     tusb_init();

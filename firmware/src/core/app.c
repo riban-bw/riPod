@@ -16,6 +16,8 @@ static bool     backlight_on = true;
 static bool     sleeping;
 static bool     disk_mode, eject_latch;
 static bool     mounted;
+static int      wired_vol = -1;   /* volume to restore when a headset with
+                                     its own (absolute) volume goes away */
 
 static void backlight(bool on)
 {
@@ -37,7 +39,7 @@ void app_save_resume(void)
     settings.r_ms = pi.pos_ms;
     settings.r_seed = pi.seed;
     settings.r_slot = pi.slot;
-    settings.volume = (uint8_t)player_get_volume();
+    settings.volume = (uint8_t)(wired_vol >= 0 ? wired_vol : player_get_volume());
     settings_save();
 }
 
@@ -62,27 +64,102 @@ static void bt_start(void)
     if (memcmp(settings.bt_addr, none, 6)) bt_connect(settings.bt_addr);
 }
 
+static void bt_headset_button(bt_cmd_t c)
+{
+    player_info_t pi;
+    player_get_info(&pi);
+    switch (c) {
+    case BT_CMD_PLAY:     if (pi.state != PS_PLAYING) player_toggle(); break;
+    case BT_CMD_PAUSE:
+    case BT_CMD_STOP:     if (pi.state == PS_PLAYING) player_toggle(); break;
+    case BT_CMD_NEXT:     player_next(); break;
+    case BT_CMD_PREV:     player_prev(); break;
+    case BT_CMD_FFWD:     player_seek_rel(5000); break;
+    case BT_CMD_REWIND:   player_seek_rel(-5000); break;
+    case BT_CMD_VOL_UP:   player_set_volume(player_get_volume() + 2); ui_show_volume(); break;
+    case BT_CMD_VOL_DOWN: player_set_volume(player_get_volume() - 2); ui_show_volume(); break;
+    default:              break;
+    }
+    ui_invalidate();
+}
+
 /* Remember a newly connected headset; pause when the headset goes away, as
- * a phone does, so music doesn't suddenly come out of the wired output. */
-static void bt_poll(void)
+ * a phone does, so music doesn't suddenly come out of the wired output.
+ * While connected, follow the headset's buttons (AVRCP), keep its volume
+ * and the player's in step, and tell it what is playing. */
+static void bt_poll(uint32_t now)
 {
     static bt_state_t last;
+    static bool       info_sent;
+    static uint32_t   last_seq, last_status;
+    static int        last_vol = -1;
     if (!bt_available()) return;
     bt_state_t s = bt_state();
-    if (s == last) return;
-    if (s == BT_CONNECTED) {
-        uint8_t a[6];
-        if (bt_connected_addr(a) && memcmp(a, settings.bt_addr, 6)) {
-            memcpy(settings.bt_addr, a, 6);
-            settings_save();
+    if (s != last) {
+        if (s == BT_CONNECTED) {
+            uint8_t a[6];
+            if (bt_connected_addr(a) && memcmp(a, settings.bt_addr, 6)) {
+                memcpy(settings.bt_addr, a, 6);
+                settings_save();
+            }
+            info_sent = false;
+        } else if (last == BT_CONNECTED) {
+            player_info_t pi;
+            player_get_info(&pi);
+            if (pi.state == PS_PLAYING) player_toggle();
         }
-    } else if (last == BT_CONNECTED) {
+        last = s;
+        ui_invalidate();
+    }
+
+    /* With absolute volume the headset scales the audio, so the player
+     * sends it at full level; the wired volume comes back afterwards. */
+    bool abs_vol = s == BT_CONNECTED && bt_abs_volume();
+    player_set_unity_gain(abs_vol);
+    if (abs_vol && wired_vol < 0) {
+        wired_vol = player_get_volume();
+        last_vol = -1;
+    } else if (!abs_vol && wired_vol >= 0) {
+        player_set_volume(wired_vol);
+        settings.volume = (uint8_t)wired_vol;
+        wired_vol = -1;
+    }
+    if (s != BT_CONNECTED) return;
+
+    bt_cmd_t c;
+    while ((c = bt_command()) != BT_CMD_NONE) bt_headset_button(c);
+
+    int v = bt_headset_volume();
+    if (v >= 0) {
+        player_set_volume(v);
+        last_vol = player_get_volume();
+        ui_show_volume();
+    }
+    v = player_get_volume();
+    if (v != last_vol) {
+        bt_set_volume(v);
+        last_vol = v;
+        if (!abs_vol) settings.volume = (uint8_t)v;
+    }
+
+    if (!info_sent || now - last_status >= 250) {
         player_info_t pi;
         player_get_info(&pi);
-        if (pi.state == PS_PLAYING) player_toggle();
+        if (!info_sent || pi.track_seq != last_seq)
+            bt_now_playing(pi.track_seq, pi.title, pi.artist, pi.album,
+                           pi.have_queue ? pi.qpos + 1 : 0, pi.qlen, pi.len_ms);
+        bt_play_status(pi.state, pi.pos_ms);
+        info_sent = true;
+        last_seq = pi.track_seq;
+        last_status = now;
     }
-    last = s;
-    ui_invalidate();
+}
+
+/* Keep the splash up for at least SPLASH_MS after it was drawn. */
+static void splash_wait(uint32_t shown_at)
+{
+    uint32_t t = hal_millis() - shown_at;
+    if (t < SPLASH_MS) hal_delay_ms(SPLASH_MS - t);
 }
 
 void app_init(void)
@@ -90,21 +167,30 @@ void app_init(void)
     lcd_init();
     gfx_clear(RGB(255, 255, 255));
     lcd_update(0, LCD_H);
-    lcd_backlight(80);
 
     /* Woken by touching the wheel while HOLD is on: go straight back off,
      * as the original iPod does. */
     if (hal_hold_switch() && !hal_usb_present()) hal_power_off();
 
     mounted = vfs_mount();
+    if (mounted) {
+        /* Library and settings from before the rename to ribanPod. */
+        vfs_dir *d = vfs_opendir(LIB_DIR);
+        if (d) vfs_closedir(d);
+        else vfs_rename(LIB_DIR_OLD, LIB_DIR);
+    }
+    ui_splash();                       /* reads the card, so after mounting */
+    uint32_t splash_at = hal_millis();
     settings_load();
     lcd_backlight(settings.brightness);
     if (LCD_GRAY) lcd_contrast(settings.brightness);
+    bool have_lib = mounted && lib_load();
+    splash_wait(splash_at);
     if (!mounted) {
         ui_message(FW_NAME, "No card", "Insert a FAT32/exFAT microSD card");
         return;
     }
-    if (!lib_load()) ui_scan_library();
+    if (!have_lib) ui_scan_library();
     ui_init();
     restore();
     bt_start();
@@ -129,10 +215,13 @@ static void wake(void)
 {
     sleeping = false;
     lcd_sleep(false);
+    ui_splash();
+    uint32_t splash_at = hal_millis();
     backlight(true);
     ui_lib_reopen();
     restore();
     bt_start();
+    splash_wait(splash_at);
     ui_invalidate();
 }
 
@@ -220,6 +309,6 @@ void app_tick(void)
     if (timeout_s && backlight_on && now - last_input > (uint32_t)timeout_s * 1000)
         backlight(false);
 
-    bt_poll();
+    bt_poll(now);
     ui_tick(now);
 }

@@ -1,4 +1,4 @@
-# iPod Click Wheel Micro
+# ribanPod
 
 A replacement brain for a 2004 iPod Click Wheel (4th gen, A1059). An RP2350
 microcontroller (or, as an alternative, an ESP32-S3) drives the original
@@ -8,6 +8,11 @@ microSD card (exFAT or FAT32) instead of the 40 GB hard drive. Ogg Vorbis
 copies the iPod's menus: Music → Artists / Albums / Songs / Genres,
 Shuffle Songs, Now Playing with scrub and volume, Settings, and USB disk
 mode.
+
+A splash screen shows at startup and on waking from sleep. It says
+"ribanPod" unless the card has a `splash.txt` in its root folder. In that
+case, the first 4 lines of that file are shown instead (the first line
+large), for example an owner's name and contact details.
 
 ![TFT build](docs/img/ui_tft.png)
 
@@ -97,7 +102,7 @@ make LCD=HD66753                        # original-LCD build -> build-HD66753/ip
 
 Usage is `ipodsim <card_dir> <script> [out_dir]`, and `out_dir` defaults
 to the current directory. The first run scans the library and writes its
-database to `<card_dir>/.ipodmicro`.
+database to `<card_dir>/.ribanpod`.
 
 To run against an exFAT or FAT32 disk image through FatFs instead of a
 plain folder:
@@ -119,8 +124,11 @@ Script commands (one per line, `#` starts a comment):
 | `hold_switch on\|off` | Flip the hold switch |
 | `shot <name>` | Save `<out_dir>/<name>.ppm` |
 | `expect_audio_ms <min>` | Fail if less audio than this was produced |
+| `bt_button <btn>` | Press a button on the simulated Bluetooth headset: `play`, `pause`, `stop`, `next`, `prev`, `ffwd`, `rewind`, `volup`, `voldown` |
+| `bt_volume <0-127>` | Change the volume on the simulated headset |
 
-See `demo.script`, `playall.script` and `sleep.script` for examples.
+See `demo.script`, `playall.script`, `sleep.script`, `bt.script` and
+`avrcp.script` for examples.
 `./run_tests.sh [work_dir]` builds every variant and runs all the scripted
 checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
@@ -131,7 +139,7 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 | UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
 | RP2350 drivers (PIO wheel, PIO I2S + DMA, ST7789, SD SPI, USB MSC, power) | Written against Pico SDK 2.1 and syntax-checked. **Not yet built with arm-none-eabi or run on hardware.** |
-| Bluetooth audio, Pico 2 W (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth. The menu runs in the simulator against fake headsets. The radio code is written against Pico SDK 2.1.1 and **not yet built or run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio-pico-2-w). |
+| Bluetooth audio, Pico 2 W (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code is written against Pico SDK 2.1.1 and **not yet built or run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio-pico-2-w). |
 | ESP32-S3 port (`src/esp32s3`, `esp32s3/`) | Written against ESP-IDF v6.1 headers. **Not yet built with ESP-IDF or run on hardware.** ST7789 only. See [FIRMWARE.md](docs/FIRMWARE.md#esp32-s3-build). |
 | Click-wheel protocol | Packet format from Rockbox. Edge and voltage need confirming with a logic analyser (HARDWARE.md §7.1). |
 | Original LCD driver | Experimental. The init sequence and flex pinout need capturing from a working board. |

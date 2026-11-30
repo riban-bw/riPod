@@ -554,6 +554,7 @@ void ui_init(void)
 }
 
 void ui_invalidate(void) { dirty = true; }
+void ui_show_volume(void) { vol_until = now_ms + 1500; dirty = true; }
 
 void ui_show_now_playing(void) { open_now_playing(); }
 
@@ -565,6 +566,50 @@ void ui_message(const char *title, const char *l1, const char *l2)
     if (l1) gfx_text_center(&FONT_MENU, 0, y, LCD_W, l1, C_TEXT);
     if (l2) gfx_text_center(&FONT_SMALL, UI_MARGIN, y + FONT_MENU.height + 4,
                             LCD_W - 2 * UI_MARGIN, l2, C_DIM);
+    lcd_update(0, LCD_H);
+}
+
+/* Splash: up to SPLASH_LINES lines from SPLASH_FILE (UTF-8, any line
+ * endings), centred; the first line large. Blank lines at the start and end
+ * are dropped. A missing, unreadable or blank file gives FW_NAME. */
+void ui_splash(void)
+{
+    char buf[256];
+    int n = 0;
+    vfs_file *f = vfs_open(SPLASH_FILE, VFS_READ);
+    if (f) {
+        n = vfs_read(f, buf, sizeof buf - 1);
+        vfs_close(f);
+        if (n < 0) n = 0;
+    }
+    buf[n] = 0;
+    char *s = buf;
+    if (!strncmp(s, "\xEF\xBB\xBF", 3)) s += 3;         /* UTF-8 BOM */
+
+    const char *line[SPLASH_LINES];
+    int count = 0, last = -1;
+    while (*s && count < SPLASH_LINES) {
+        char *e = s + strcspn(s, "\r\n");
+        char end = *e;
+        *e = 0;
+        while (*s == ' ' || *s == '\t') s++;
+        for (char *t = e; t > s && (t[-1] == ' ' || t[-1] == '\t'); ) *--t = 0;
+        if (*s || count) line[count++] = s;               /* skip leading blanks */
+        if (*s) last = count - 1;
+        if (!end) break;
+        s = e + 1;
+        if (end == '\r' && *s == '\n') s++;
+    }
+    count = last + 1;                                     /* drop trailing blanks */
+    if (!count) { line[0] = FW_NAME; count = 1; }
+
+    int h = FONT_NP.height + (count - 1) * (FONT_MENU.height + 2);
+    int y = (LCD_H - h) / 2;
+    gfx_fill(0, 0, LCD_W, LCD_H, C_BG);
+    gfx_text_center(&FONT_NP, UI_MARGIN, y, LCD_W - 2 * UI_MARGIN, line[0], C_TEXT);
+    y += FONT_NP.height + 2;
+    for (int i = 1; i < count; i++, y += FONT_MENU.height + 2)
+        gfx_text_center(&FONT_MENU, UI_MARGIN, y, LCD_W - 2 * UI_MARGIN, line[i], C_DIM);
     lcd_update(0, LCD_H);
 }
 
