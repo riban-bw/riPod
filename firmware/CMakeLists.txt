@@ -29,6 +29,8 @@ set(TARGET_SRC
     src/target/clickwheel.c
     src/target/audio_i2s.c
     src/target/codec_tlv320.c
+    src/target/fuel_gauge.c
+    src/target/usb_reset.c
     src/target/lcd_st7789.c
     src/target/sd_spi.c
     src/target/vfs_fatfs.c

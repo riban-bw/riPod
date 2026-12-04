@@ -29,6 +29,9 @@ rm "$W/card/splash.txt"
 n=$(ls "$W/splash"/splash_*.ppm | wc -l)
 [ "$n" -eq 2 ] && echo "2 splash screens" || { echo "FAIL: $n splash screens"; exit 1; }
 
+echo "== firmware update: menu, cancel, computer, picotool"
+./build/ipodsim "$W/card" fw.script "$W/fw" | grep -E "reboot|FAIL"
+
 echo "== Bluetooth menu (simulated headsets)"
 ./build/ipodsim "$W/card" bt.script "$W/bt" | grep -E "bluetooth|FAIL"
 echo "== AVRCP: headset buttons, absolute volume, track info"

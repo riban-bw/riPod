@@ -1,0 +1,23 @@
+# Settings > Update Firmware: wait, cancel, then connect a computer.
+# Then picotool's reboot request while in disk mode.
+scroll 2
+click select
+scroll 7
+shot fw1_settings
+click select
+shot fw2_waiting
+click menu
+shot fw3_cancelled
+click select
+usb on
+wait 1500
+shot fw4_bootloader
+wait 1000
+shot fw5_disk_mode
+picotool bootsel
+wait 1500
+usb off
+wait 1000
+picotool reboot
+wait 1500
+shot fw6_back

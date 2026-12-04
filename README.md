@@ -13,7 +13,8 @@ soldering and no custom PCB.
 
 The interface copies the iPod's menus: Music → Artists / Albums / Songs /
 Genres, Shuffle Songs, Now Playing with scrub and volume, Settings,
-Bluetooth, and USB disk mode. Holding ▶❙❙ puts it into deep sleep;
+Bluetooth, USB disk mode, and firmware updates over USB without
+opening the case. Holding ▶❙❙ puts it into deep sleep;
 touching the wheel wakes it where it left off.
 
 A splash screen shows at startup and on waking from sleep. It says
@@ -124,9 +125,11 @@ Script commands (one per line, `#` starts a comment):
 | `expect_audio_ms <min>` | Fail if less audio than this was produced |
 | `bt_button <btn>` | Press a button on the simulated Bluetooth headset: `play`, `pause`, `stop`, `next`, `prev`, `ffwd`, `rewind`, `volup`, `voldown` |
 | `bt_volume <0-127>` | Change the volume on the simulated headset |
+| `usb on\|off` | Connect or disconnect a simulated computer |
+| `picotool bootsel\|reboot` | A picotool request to restart into the bootloader, or back into the firmware |
 
-See `demo.script`, `playall.script`, `sleep.script`, `bt.script` and
-`avrcp.script` for examples.
+See `demo.script`, `playall.script`, `sleep.script`, `bt.script`,
+`avrcp.script` and `fw.script` for examples.
 `./run_tests.sh [work_dir]` builds every variant and runs all the scripted
 checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
@@ -136,6 +139,6 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 |---|---|
 | UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
-| Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA, TLV320DAC3100, ST7789, SD SPI, USB MSC, deep sleep, battery) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** The codec clock setup is unit-tested on the host. |
+| Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA, TLV320DAC3100, ST7789, SD SPI, USB MSC and reset interface, deep sleep, battery, fuel gauge) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** The codec clock setup is unit-tested on the host. |
 | Bluetooth audio (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio). |
 | Click-wheel protocol | Packet format from Rockbox. Edge, voltage and idle level need confirming with a logic analyser (HARDWARE.md §7.1). |

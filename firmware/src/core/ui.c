@@ -1,6 +1,7 @@
 /* iPod-style menu interface: a stack of list views plus Now Playing. */
 #include "ui.h"
 #include <stdio.h>
+#include "app.h"
 #include <string.h>
 #include "config.h"
 #include "gfx.h"
@@ -101,8 +102,10 @@ static int main_count(void) { return have_queue() ? 5 : 4; }
 
 static const char *onoff(int v) { return v ? "On" : "Off"; }
 
-/* Settings has a Bluetooth entry only on targets with a radio. */
-static int settings_count(void) { return bt_available() ? 7 : 6; }
+/* Settings has a Bluetooth entry only on targets with a radio. Update
+ * Firmware is always last. */
+static int settings_count(void) { return bt_available() ? 8 : 7; }
+#define SET_UPDATE (settings_count() - 1)
 
 /* Bluetooth view: On/Off, Search, then the devices found. */
 static int bt_rows(void) { return settings.bt_on ? 2 + bt_device_count() : 1; }
@@ -172,6 +175,9 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
                 snprintf(right, rn, "%d%%", settings.brightness); break;
         case 4: snprintf(text, tn, "Clicker"); snprintf(right, rn, "%s", onoff(settings.clicker)); break;
         case 5: snprintf(text, tn, "Rescan Library"); break;
+        }
+        if (i == SET_UPDATE) { snprintf(text, tn, "Update Firmware"); return 0; }
+        switch (i) {
         case 6: snprintf(text, tn, "Bluetooth");
                 snprintf(right, rn, "%s", bt_state() == BT_CONNECTED ? "Connected" : onoff(settings.bt_on));
                 return ITEM_SUB;
@@ -200,8 +206,15 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
         case 0: snprintf(text, tn, "Songs");   snprintf(right, rn, "%lu", (unsigned long)lib_track_count()); break;
         case 1: snprintf(text, tn, "Artists"); snprintf(right, rn, "%lu", (unsigned long)lib_group_count(GRP_ARTIST)); break;
         case 2: snprintf(text, tn, "Albums");  snprintf(right, rn, "%lu", (unsigned long)lib_group_count(GRP_ALBUM)); break;
-        case 3: snprintf(text, tn, "Battery"); snprintf(right, rn, "%d.%02d V%s", mv / 1000, mv % 1000 / 10,
-                                                        hal_charging() ? " +" : ""); break;
+        case 3: {
+            int pct = hal_battery_pct();
+            unsigned cv = (unsigned)(mv < 0 ? 0 : mv > 9999 ? 9999 : mv) / 10;   /* centivolts */
+            char pc[8] = "";
+            if (pct >= 0) snprintf(pc, sizeof pc, "%u%%  ", (unsigned)pct % 1000u);
+            snprintf(text, tn, "Battery");
+            snprintf(right, rn, "%s%u.%02u V%s", pc, cv / 100, cv % 100, hal_charging() ? " +" : "");
+            break;
+        }
         case 4: snprintf(text, tn, "Version"); snprintf(right, rn, "%s", FW_VERSION); break;
         }
         return 0;
@@ -229,9 +242,13 @@ static const row_t *get_row(view_t *v, int i)
 /* Drawing                                                             */
 /* ------------------------------------------------------------------ */
 
-static int battery_pct(int mv)
+/* The fuel gauge's state of charge if there is one, else a rough linear
+ * estimate from the cell voltage. */
+static int battery_pct(void)
 {
-    int p = (mv - 3450) * 100 / (4150 - 3450);
+    int p = hal_battery_pct();
+    if (p >= 0) return p;
+    p = (hal_battery_mv() - 3450) * 100 / (4150 - 3450);
     return p < 0 ? 0 : p > 100 ? 100 : p;
 }
 
@@ -240,7 +257,7 @@ static void draw_battery(int x, int y, int h)
     int w = h * 2;
     gfx_round_rect(x, y, w, h, C_TEXT);
     gfx_fill(x + w, y + h / 3, 2, h - 2 * (h / 3), C_TEXT);
-    int pct = battery_pct(hal_battery_mv());
+    int pct = battery_pct();
     int fw = (w - 4) * pct / 100;
     gfx_gradient(x + 2, y + 2, fw, h - 4, pct < 15 ? C_BATT_LOW : RGB(140, 220, 130),
                  pct < 15 ? C_BATT_LOW : C_BATT);
@@ -475,6 +492,7 @@ static void select_item(view_t *v, int i)
         play_list((uint8_t)v->a, v->b, (uint32_t)v->count, (uint32_t)i, settings.shuffle);
         break;
     case K_SETTINGS:
+        if (i == SET_UPDATE) { app_firmware_update(); return; }
         switch (i) {
         case 0: settings.shuffle ^= 1; player_set_shuffle(settings.shuffle); break;
         case 1: settings.repeat = (settings.repeat + 1) % 3; player_set_repeat(settings.repeat); break;

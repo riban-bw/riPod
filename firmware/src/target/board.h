@@ -67,8 +67,25 @@
 #define VBAT_ADC_INPUT  (PIN_VBAT_SENSE - 40)
 #define VBAT_DIVIDER    3
 
-/* Spare on the headers: GP26-28, GP31-39, GP44-46.
- * Suggested: GP26 for the headphone jack's detect switch (not used yet). */
+/* Charger status: the MCP73831's STAT pin (at the board's red charge LED)
+ * through a 12k / 20k divider (STAT rises to VBUS when charging ends). Low while charging, high when charged;
+ * low without USB. Build with CHG_STAT_WIRED=0 if it isn't wired, and
+ * charging is then guessed from the battery voltage. */
+#define PIN_CHG_STAT    26
+#ifndef CHG_STAT_WIRED
+#define CHG_STAT_WIRED  1
+#endif
+
+/* MAX17048 fuel gauge on its own bus, I2C1, owned by core 0. Its pull-ups
+ * go to the always-on 3V3 so it keeps tracking while the player sleeps
+ * (the DAC's I2C0 pull-ups lose power then). */
+#define GAUGE_I2C       i2c1
+#define PIN_GAUGE_SDA   34
+#define PIN_GAUGE_SCL   35
+#define GAUGE_I2C_HZ    100000
+
+/* Spare on the headers: GP27, GP28, GP31-33, GP36-39, GP44-46.
+ * Suggested: GP27 for the headphone jack's detect switch (not used yet). */
 
 /* PIO allocation. The CYW43 driver claims a free state machine on any PIO
  * (bt_init() runs first); the wheel gets PIO2 to itself. */

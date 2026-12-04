@@ -31,8 +31,13 @@ void hal_click(void);                   /* short piezo tick                   */
 
 /* ---- power ---- */
 int  hal_battery_mv(void);
+int  hal_battery_pct(void);              /* fuel gauge state of charge, 0..100;
+                                           -1 if there is no gauge            */
 bool hal_charging(void);
 bool hal_usb_present(void);
+void hal_reboot(bool bootloader);       /* restart, into the RP2350's USB
+                                           bootloader (UF2 drive) or the
+                                           firmware; returns only in the sim  */
 void hal_power_off(void);               /* deep sleep until the wheel is
                                            touched; the target reboots on
                                            wake and never returns             */
@@ -88,3 +93,5 @@ void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */
 bool usb_disk_ejected(void);            /* host issued eject                  */
 bool usb_disk_written(void);            /* host wrote since last enable       */
 void usb_task(void);
+enum { USB_REBOOT_NONE, USB_REBOOT_BOOTLOADER, USB_REBOOT_FIRMWARE };
+int  usb_reboot_request(void);          /* from picotool, then cleared        */

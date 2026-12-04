@@ -2,6 +2,7 @@
 #pragma once
 
 #define FW_NAME     "riPod"
+#define FW_WAIT_MS  120000u     /* Update Firmware gives up waiting for USB */
 #define FW_VERSION  "0.1.0"
 
 /* ---- Display: 2.0" 320x240 ST7789V IPS TFT (landscape) ------------------ */

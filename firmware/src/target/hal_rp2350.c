@@ -11,10 +11,15 @@
  *     off first, and the radio is shut down. Waking reboots the firmware,
  *     which resumes where it left off.
  *   - Charging is done by the board's MCP73831 whenever USB is plugged in,
- *     awake or asleep. */
+ *     awake or asleep. Its STAT pin is wired to GP26 (charging / charged),
+ *     and a MAX17048 fuel gauge on I2C1 gives the state of charge. Both
+ *     are optional: without them the firmware falls back to the battery
+ *     voltage on GP43. */
 #include "audio_sink.h"
 #include "board.h"
 #include "codec_tlv320.h"
+#include "fuel_gauge.h"
+#include "usb_reset.h"
 #include "hal.h"
 #include "target.h"
 #include "hardware/adc.h"
@@ -23,12 +28,14 @@
 #include "hardware/pwm.h"
 #include "hardware/sync.h"
 #include "hardware/uart.h"
+#include "hardware/watchdog.h"
+#include "pico/bootrom.h"
 #include "pico/cyw43_arch.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
-/* Battery at or above this while on USB counts as charged (the MCP73831
- * holds 4.20 V in its constant-voltage phase). */
+/* Without the STAT wire: battery at or above this while on USB counts as
+ * charged (the MCP73831 holds 4.20 V in its constant-voltage phase). */
 #define CHG_FULL_MV 4150
 
 uint32_t hal_millis(void)          { return to_ms_since_boot(get_absolute_time()); }
@@ -58,6 +65,13 @@ void board_init(void)
 
     adc_init();
     adc_gpio_init(PIN_VBAT_SENSE);
+    fuel_gauge_init();
+
+#if CHG_STAT_WIRED
+    gpio_init(PIN_CHG_STAT);              /* driven by the 12k / 20k divider */
+    gpio_set_dir(PIN_CHG_STAT, false);
+    gpio_disable_pulls(PIN_CHG_STAT);
+#endif
 
     gpio_set_function(PIN_PIEZO, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(PIN_PIEZO);
@@ -92,6 +106,10 @@ static int vbat_filt;
 
 int hal_battery_mv(void)
 {
+    if (fuel_gauge_present()) {
+        int mv = fuel_gauge_mv();
+        if (mv) return vbat_filt = mv;
+    }
     /* GP43 sees VBAT / 3 (1M5 / 750k on the board, switched by 3V3). */
     adc_select_input(VBAT_ADC_INPUT);
     uint32_t sum = 0;
@@ -118,16 +136,23 @@ bool hal_usb_present(void)
     return usb;
 }
 
-/* The MCP73831's STAT pin only drives the board's red LED, so infer
- * charging from USB power and the battery voltage (with hysteresis). */
+int hal_battery_pct(void) { return fuel_gauge_pct(); }
+
+/* With the STAT wire, the charger says so: low = charging. (STAT is also
+ * low without USB, hence the VBUS check.) Without it, infer charging from
+ * USB power and the battery voltage, with hysteresis. */
 bool hal_charging(void)
 {
+    if (!hal_usb_present()) return false;
+#if CHG_STAT_WIRED
+    return gpio_get(PIN_CHG_STAT) == 0;
+#else
     static bool chg;
-    if (!hal_usb_present()) return chg = false;
     int mv = vbat_filt ? vbat_filt : hal_battery_mv();
     if (mv >= CHG_FULL_MV) chg = false;
     else if (mv < CHG_FULL_MV - 50) chg = true;
     return chg;
+#endif
 }
 
 /* ---- headphone output ---- */
@@ -172,6 +197,22 @@ static void __attribute__((noreturn)) sleep_until_wheel(void)
         powman_set_power_state(off);
     }
     for (;;) __wfi();
+}
+
+/* Restart into the bootrom's USB bootloader (the RP2350 drive and
+ * PICOBOOT), or into the firmware. The reset puts every pin back to its
+ * default, which turns the peripheral rail and the backlight off. */
+void hal_reboot(bool bootloader)
+{
+    hal_audio_amp(false);
+    multicore_reset_core1();
+    codec_shutdown();
+    if (bt_radio_ok()) cyw43_arch_deinit();
+    printf("reboot%s\n", bootloader ? " to the USB bootloader" : "");
+    uart_tx_wait_blocking(uart0);
+    if (bootloader) rom_reset_usb_boot_extra(-1, usb_reset_disable_mask(), false);
+    watchdog_reboot(0, 0, 0);
+    for (;;) tight_loop_contents();
 }
 
 void hal_power_off(void)

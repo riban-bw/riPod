@@ -29,11 +29,13 @@ firmware/
 │   ├── audio_i2s.c/.pio      PIO I2S + DMA ring buffer, low-rate upsampling
 │   ├── codec_tlv320.c        TLV320DAC3100 setup over I2C (PLL from BCLK)
 │   ├── codec_tlv320_clk.h    clock-tree solver (also tested on the host)
+│   ├── fuel_gauge.c          MAX17048 state of charge over I2C1
 │   ├── lcd_st7789.c          SPI + DMA TFT driver
 │   ├── sd_spi.c              SD card SPI driver + FatFs diskio
 │   ├── vfs_fatfs.c           vfs.h on FatFs
 │   ├── ffsystem.c            FatFs mutexes shared by both cores
 │   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
+│   ├── usb_reset.c           picotool's reset interface (reboot to bootloader)
 │   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
 │   └── hal_rp2350.c          peripheral power, deep sleep, battery, VBUS,
 │                             hold, piezo
@@ -49,8 +51,8 @@ cd firmware
 export PICO_SDK_PATH=/path/to/pico-sdk        # 2.2.0 or later, with submodules
 cmake -B build
 cmake --build build -j
-# hold BOOT, switch the board off and on with POWER, then copy
-# build/ripod.uf2 to the RP2350 drive
+# first flash: hold BOOT, switch the board off and on with POWER, then
+# copy build/ripod.uf2 to the RP2350 drive. After that, see below.
 ```
 
 The board is fixed (`PICO_BOARD=pimoroni_pico_lipo2xl_w`). Its SDK header
@@ -76,6 +78,56 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 | `CODEC_DAC_HALF_DB` | `0` | TLV320 DAC gain in 0.5 dB steps (e.g. `-12` = −6 dB) |
 | `CODEC_HP_GAIN_DB` | `0` | TLV320 headphone driver gain, 0–9 dB |
 
+## Updating the firmware
+
+The RP2350's bootloader is in its ROM, so an update can't break it: the
+board can always be put back into it and flashed again. It shows up as a
+USB drive called **RP2350**; copy `ripod.uf2` to it and the player
+restarts into the new firmware (the drive disappears). Settings, the
+library and the resume point are kept: they live on the card, and
+Bluetooth pairings in the last flash sectors, which the UF2 doesn't cover.
+
+Three ways in, with the case closed:
+
+1. **Settings → Update Firmware.** Shows "Connect to a computer" and
+   waits up to 2 minutes (MENU cancels). When a computer enumerates the
+   player, it saves the resume point and restarts into the bootloader
+   instead of entering Disk Mode. If it is already connected (Disk Mode
+   ejected), it restarts at once.
+2. **Hold MENU + SELECT while waking it.** `main.c` reads the wheel for
+   300 ms right after starting the wheel and USB, before the player,
+   Bluetooth or the UI, so this still works if those are broken. With a
+   computer connected it goes straight to the bootloader; without one it
+   continues to the same waiting screen as 1.
+3. **picotool**, with the player connected (in Disk Mode or not):
+
+   ```sh
+   picotool load -f -x build/ripod.uf2 --vid 0x1209 --pid 0x0001
+   # or just: picotool reboot -u -f --vid 0x1209 --pid 0x0001
+   ```
+
+   `usb_reset.c` adds picotool's reset interface (vendor class 0xFF,
+   subclass 0, protocol 1, the same protocol as the SDK's stdio_usb) as
+   interface 1. picotool only looks at Raspberry Pi's VID unless told
+   otherwise, hence `--vid/--pid`. On Linux, picotool needs a udev rule
+   for VID 0x1209 PID 0x0001 (as for 0x2e8a) or `sudo`. On Windows,
+   Microsoft OS 2.0 descriptors bind WinUSB to the interface
+   automatically. The request is acknowledged and recorded; the app then
+   saves its state and restarts, as in 1.
+
+Notes:
+
+* The bootloader doesn't time out. If the cable is pulled before a UF2
+  is copied, the player stays there (screen off, drawing a few mA) until
+  it is plugged in again and flashed, or `picotool reboot` is run. That
+  is why 1 and 2 wait for a computer first.
+* picotool in Disk Mode pulls the drive away from the computer, which
+  may warn about an unsafe removal; eject it first to avoid that.
+* Firmware that crashes before `main.c` reads the wheel can't be rescued
+  this way: open the case and use BOOT + POWER.
+* The combo needs the wheel to keep sending packets while the buttons are
+  held. **⚠ verify** on hardware (`WHEEL_DEBUG`).
+
 ## Power, sleep and battery
 
 * **Sleep** (hold ▶❙❙ for 2 s, or HOLD on at boot): `hal_power_off()`
@@ -86,13 +138,19 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
   `app_init()` restores the resume point. On the target `hal_power_off()`
   never returns; in the simulator it does, and the app shows its sleeping
   state instead.
-* **Battery:** GP43 (ADC3 on the RP2350B) reads VBAT ÷ 3, filtered.
+* **Battery:** the MAX17048 fuel gauge on I2C1 (GP34/35, address 0x36)
+  gives the state of charge (`hal_battery_pct()`) and cell voltage. It is
+  probed at boot by its VERSION register, and read at most every 2 s from
+  core 0. If it is missing, `hal_battery_pct()` returns −1, the voltage
+  comes from GP43 (ADC3 on the RP2350B, VBAT ÷ 3, filtered) and the UI
+  estimates the percentage from it.
 * **USB present:** read from the radio's WL_GPIO2 with
   `cyw43_arch_gpio_get()`, cached for 250 ms, core 0 only. It reads false
   if the radio failed to start.
-* **Charging:** the charger's STAT pin isn't connected to the RP2350, so
-  `hal_charging()` reports USB present and battery below 4.15 V (with
-  50 mV hysteresis).
+* **Charging:** the charger's STAT pin is wired to GP26 through a divider:
+  `hal_charging()` is USB present and GP26 low. Building with
+  `CHG_STAT_WIRED=0` falls back to USB present and battery below 4.15 V
+  (with 50 mV hysteresis).
 
 ## Audio output (TLV320DAC3100)
 
@@ -195,6 +253,8 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
   byte-identical to the single-run sort;
 * the same playback through real FatFs and `vfs_fatfs.c` on **exFAT and
   FAT32** disk images;
+* Settings → Update Firmware (`fw.script`): waiting, cancelling,
+  connecting a computer, and picotool's bootloader and restart requests;
 * the Bluetooth menu (on, search, connect, disconnect) against two
   simulated headsets (`bt.script`); the simulator always reports a radio;
 * the splash screen read from `splash.txt`, at startup and wake (the
@@ -320,11 +380,8 @@ over.
   libopus fixed-point are all embeddable.
 * Playlists (`.m3u`), On-The-Go playlist, ratings, album art.
 * Incremental rescans: compare file sizes and dates instead of a full walk.
-* Pause on headphone unplug (wire the jack's detect switch to spare GP26).
+* Pause on headphone unplug (wire the jack's detect switch to spare GP27).
 * Use the 8 MB PSRAM for a larger audio buffer, the library sort chunk or
   album art.
-* Reboot into the bootloader from a menu, so firmware can be updated
-  without opening the case (today: hold BOOT and toggle the board's POWER
-  button).
 * RP2350 low-power states while playing: lower the clock to about 48 MHz
   when the decoder is well ahead.

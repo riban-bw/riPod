@@ -87,13 +87,23 @@ void hal_click(void) {}
 
 /* ---------------- power ---------------- */
 int  hal_battery_mv(void) { return 3920; }
+int  hal_battery_pct(void) { return -1; }    /* no fuel gauge: UI uses the voltage */
 bool hal_charging(void) { return false; }
 bool hal_usb_present(void) { return false; }
 void hal_power_off(void) { printf("[sim] power off requested\n"); }
+void hal_reboot(bool bootloader)
+{
+    printf("[sim] reboot%s\n", bootloader ? " to the USB bootloader" : "");
+}
 void hal_audio_amp(bool on) { (void)on; }
 
 /* ---------------- USB ---------------- */
-bool usb_host_connected(void) { return false; }
+static bool usb_host;
+static int  usb_request;
+void sim_set_usb_host(bool on) { usb_host = on; }
+void sim_usb_reboot_request(int r) { usb_request = r; }
+bool usb_host_connected(void) { return usb_host; }
+int  usb_reboot_request(void) { int r = usb_request; usb_request = USB_REBOOT_NONE; return r; }
 void usb_disk_enable(bool on) { (void)on; }
 bool usb_disk_ejected(void) { return false; }
 bool usb_disk_written(void) { return false; }

@@ -7,6 +7,7 @@
 #include "board.h"
 #include "config.h"
 #include "hal.h"
+#include "input.h"
 #include "player.h"
 #include "pico/flash.h"
 #include "pico/multicore.h"
@@ -38,6 +39,34 @@ static void core1_main(void)
     }
 }
 
+/* MENU + SELECT held while the player wakes up (or is switched on) asks
+ * for a firmware update. Checked right after the wheel and USB start and
+ * before anything else, so it still works if a bad update breaks the
+ * player, Bluetooth or the UI. With a computer attached the board goes
+ * straight into the USB bootloader; otherwise the UI waits for one. */
+#define UPDATE_COMBO (BTN_MENU | BTN_SELECT)
+
+static bool update_combo_held(void)
+{
+    wheel_raw_t r;
+    uint8_t buttons = 0;
+    bool seen = false;
+    absolute_time_t end = make_timeout_time_ms(300);
+    while (!time_reached(end))
+        while (wheel_poll(&r)) { buttons = r.buttons; seen = true; }
+    return seen && (buttons & UPDATE_COMBO) == UPDATE_COMBO;
+}
+
+static bool usb_host_within(uint32_t ms)
+{
+    absolute_time_t end = make_timeout_time_ms(ms);
+    while (!time_reached(end)) {
+        tud_task_ext(1000, false);
+        if (tud_mounted()) return true;
+    }
+    return false;
+}
+
 static void __attribute__((noreturn)) core0_main(void)
 {
     board_init();
@@ -46,6 +75,11 @@ static void __attribute__((noreturn)) core0_main(void)
 
     clickwheel_init();
     tusb_init();
+    bool update = update_combo_held();
+    if (update) {
+        printf("update combo held\n");
+        if (usb_host_within(1500)) hal_reboot(true);
+    }
     player_init();
     /* Before core 1 starts, so the radio's PIO/DMA claims and the audio
      * driver's never race. BTstack is then serviced on core 0. */
@@ -53,6 +87,7 @@ static void __attribute__((noreturn)) core0_main(void)
     multicore_launch_core1_with_stack(core1_main, core1_stack, sizeof core1_stack);
 
     app_init();
+    if (update) app_firmware_update();
     for (;;) {
         app_tick();
         __sev();                  /* nudge core 1 if a command was posted */

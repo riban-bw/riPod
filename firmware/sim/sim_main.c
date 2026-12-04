@@ -11,6 +11,8 @@
  *   click <btn>               btn: menu play next prev select
  *   hold <btn> <ms>           press and hold
  *   hold_switch on|off
+ *   usb on|off                a computer is (dis)connected
+ *   picotool bootsel|reboot   picotool asks for the bootloader or a restart
  *   shot <name>               write <out_dir>/<name>.ppm
  *   expect_audio_ms <min>     fail if less audio than this was produced
  *   bt_button <btn>           headset button: play pause stop next prev
@@ -113,6 +115,12 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "hold_switch")) {
             sim_set_hold(!strcmp(a1, "on"));
             run(20);
+        } else if (!strcmp(cmd, "usb")) {
+            sim_set_usb_host(!strcmp(a1, "on"));
+            run(50);
+        } else if (!strcmp(cmd, "picotool")) {
+            sim_usb_reboot_request(!strcmp(a1, "bootsel") ? USB_REBOOT_BOOTLOADER : USB_REBOOT_FIRMWARE);
+            run(50);
         } else if (!strcmp(cmd, "bt_button")) {
             if (!sim_bt_button(a1)) { fprintf(stderr, "unknown headset button: %s\n", a1); rc = 2; }
             run(50);

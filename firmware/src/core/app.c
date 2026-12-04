@@ -16,6 +16,8 @@ static bool     backlight_on = true;
 static bool     sleeping;
 static bool     disk_mode, eject_latch;
 static bool     mounted;
+static bool     fw_wait;          /* Update Firmware: waiting for a computer */
+static uint32_t fw_wait_at;
 static int      wired_vol = -1;   /* volume to restore when a headset with
                                      its own (absolute) volume goes away */
 
@@ -225,9 +227,64 @@ static void wake(void)
     ui_invalidate();
 }
 
+/* Save the resume point and restart, into the USB bootloader or the
+ * firmware. On the target this never returns. */
+static void app_reboot(bool bootloader)
+{
+    fw_wait = false;
+    if (mounted && !disk_mode) {
+        app_save_resume();
+        player_shutdown();
+        ui_lib_close();
+    }
+    backlight(true);
+    if (bootloader)
+        ui_message("Firmware Update", "Copy ripod.uf2 to", "the RP2350 drive on your computer");
+    else
+        ui_message(FW_NAME, "Restarting", NULL);
+    hal_delay_ms(800);
+    hal_reboot(bootloader);
+    /* Simulator only: carry on as before. */
+    if (mounted && !disk_mode) {
+        ui_lib_reopen();
+        restore();
+    }
+    ui_invalidate();
+}
+
+/* Settings > Update Firmware, or MENU + SELECT held at wake-up. The
+ * bootloader can't be left without a computer (only a UF2 copy or picotool
+ * gets out of it), so wait for one here instead. */
+void app_firmware_update(void)
+{
+    fw_wait = true;
+    fw_wait_at = hal_millis();
+    backlight(true);
+    ui_message("Firmware Update", "Connect to a computer", "Press MENU to cancel");
+}
+
+static void fw_wait_poll(uint32_t now)
+{
+    wheel_raw_t r;
+    bool cancel = false;
+    while (wheel_poll(&r))
+        if (r.buttons & BTN_MENU) cancel = true;
+    if (usb_host_connected()) { app_reboot(true); return; }
+    if (cancel || now - fw_wait_at > FW_WAIT_MS) {
+        fw_wait = false;
+        input_reset();
+        last_input = now;
+        if (mounted) ui_invalidate();
+        else ui_message(FW_NAME, "No card", "Insert a FAT32/exFAT microSD card");
+    }
+}
+
 static void disk_mode_poll(void)
 {
     usb_task();
+    int rq = usb_reboot_request();                  /* picotool */
+    if (rq != USB_REBOOT_NONE) { app_reboot(rq == USB_REBOOT_BOOTLOADER); return; }
+    if (fw_wait) return;                            /* not disk mode */
     bool host = usb_host_connected();
     if (!host) eject_latch = false;
     if (!disk_mode && host && !eject_latch) {
@@ -259,6 +316,7 @@ void app_tick(void)
 {
     uint32_t now = hal_millis();
     disk_mode_poll();
+    if (fw_wait) { fw_wait_poll(now); return; }
     if (disk_mode || !mounted) {
         wheel_raw_t r;
         while (wheel_poll(&r)) {}
@@ -302,6 +360,7 @@ void app_tick(void)
             continue;
         }
         ui_event(&e);
+        if (fw_wait) return;            /* Update Firmware took over the screen */
     }
     if (sleeping) return;
 

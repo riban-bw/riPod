@@ -29,7 +29,7 @@ parts list is in **[BOM.md](BOM.md)**.
 | Area | Choice | Why |
 |---|---|---|
 | Controller | **Pimoroni Pico LiPo 2 XL W** (PIM776): RP2350B, 16 MB flash, 8 MB PSRAM, RM2 radio (CYW43439), USB-C, MCP73831 charger, battery protection, 3V3 LDO (600 mA). 77 × 21 mm. | One board covers the MCU, USB, charging, battery protection and Bluetooth. The RP2350's PIO decodes the click wheel and generates I2S with no CPU load. It has two cores (UI and audio) and enough RAM for a framebuffer and an Ogg Vorbis decoder. |
-| Battery | **405080 LiPo**, 3.7 V, about 2000 mAh, protected, JST-PH 2-pin | 4.0 × 50 × 80 mm. It lies flat on the metal back shell under the boards. It has more than twice the capacity of the original cell. |
+| Battery | **405080 LiPo**, 3.7 V, about 2000 mAh, protected, leads soldered to the board. Charged at ≈500 mA (one resistor changed), monitored by a **MAX17048 fuel gauge** and the charger's STAT pin | 4.0 × 50 × 80 mm. It lies flat on the metal back shell under the boards, within the 14 mm height budget (§8.1). It has more than twice the capacity of the original cell. |
 | Storage | microSD (SDXC 64 GB) in SPI mode, FAT32 or **exFAT**, on a 3.3 V breakout | FatFs reads both. SPI at 25 MHz gives about 2.5 MB/s, roughly 60× the data rate of a 320 kbps Vorbis stream. |
 | Display | **2.0" 320×240 ST7789V IPS TFT**, bare panel on an FPC adapter | The original LCD is not used. The 2.0" 4:3 TFT is 40.6 × 30.5 mm active, and the 4G's 2.0" window is about 39.7 × 31.8 mm, so it is close to a drop-in. |
 | Audio | **TLV320DAC3100** (Adafruit 6309 breakout): I2S DAC with a headphone driver | One breakout replaces the earlier DAC + amp pair. Its PLL runs from the I2S bit clock, so no MCLK is needed. It is set up over I2C. Volume is digital, 32 steps of 1.5 dB. |
@@ -43,6 +43,9 @@ parts list is in **[BOM.md](BOM.md)**.
 flowchart LR
   USB[USB-C on the board] --> CHG[MCP73831 charger<br/>+ protection<br/>on the board]
   BAT[(405080 LiPo<br/>3.7 V ~2000 mAh)] <--> CHG
+  BAT --> GAUGE[MAX17048<br/>fuel gauge]
+  GAUGE -- I2C1 --> MCU
+  CHG -- STAT --> MCU
   CHG -- VSYS --> LDO[AP7366 3V3 LDO<br/>on the board]
   LDO -- 3V3 always on --> MCU[RP2350B<br/>Pico LiPo 2 XL W]
   LDO -- 3V3 always on --> WHEEL[Click wheel<br/>original]
@@ -103,15 +106,19 @@ straight to the board's pads (no header pins) to keep it flat.
 | 20 | I2S LRCK | TLV320 breakout: WSEL |
 | 21 | CODEC RESET | TLV320 breakout: RST (active low) |
 | 22 | PERIPH_EN_N | Interface board: peripheral P-MOSFET gate (low = on) |
-| 26 | spare | Suggested for the headphone jack's detect switch (not used yet) |
-| 27, 28, 31–39, 44–46 | spare | |
+| 26 | CHG_STAT | Interface board: charger STAT through a 12k / 20k divider (low = charging) |
+| 34 | I2C1 SDA | Fuel gauge: SDA |
+| 35 | I2C1 SCL | Fuel gauge: SCL |
+| 27 | spare | Suggested for the headphone jack's detect switch (not used yet) |
+| 28, 31–33, 36–39, 44–46 | spare | |
 
 Used inside the board, not available: **GP23, 24, 25, 29** (RM2 radio),
 **GP30** (BOOT button), **GP43** (battery sense, VBAT ÷ 3), **GP47**
 (PSRAM chip select). The user LED and VBUS sense are on the radio's
 WL_GPIO0 and WL_GPIO2, so the firmware reads VBUS through the CYW43
-driver. The charger's STAT output only drives the board's red LED; the
-firmware infers "charging" from VBUS and the battery voltage.
+driver. The charger's STAT output only drives the board's red LED, so a
+wire taps it for GP26 (§5.2). GP32–36 also go to the board's SP/CE
+socket, which this build doesn't use.
 
 Power pads used: **3V3** (always on; feeds the wheel and the interface
 board) and **GND**. VBUS and VSYS aren't needed. Leave **3V3_EN**
@@ -121,9 +128,12 @@ unconnected.
 
 ### 5.1 The controller board
 
-* Flash new firmware over USB-C: hold **BOOT** and switch the board off
-  and on with its **POWER** button (or tap RESET), then copy
-  `ripod.uf2` to the drive that appears.
+* Flash new firmware over USB-C, with the case closed: Settings →
+  Update Firmware, MENU + SELECT held at wake-up, or picotool
+  (FIRMWARE.md, "Updating the firmware"). For the very first flash, or to
+  recover from firmware that crashes at startup, hold **BOOT** and switch
+  the board off and on with its **POWER** button (or tap RESET), then
+  copy `ripod.uf2` to the drive that appears.
 * **Cut the power-LED trace** on the back of the board (marked with an LED
   symbol). The white LED runs from 3V3 through 2 kΩ and would draw about
   0.25 mA all the time, including while the player sleeps.
@@ -138,12 +148,47 @@ All of the power path is on the Pico LiPo 2 XL W:
 
 | Block | On the board | Notes |
 |---|---|---|
-| Charger | MCP73831, about 215 mA (R18 = 4.7 kΩ on PROG) | Charges whenever USB is plugged in, awake or asleep. A 2000 mAh cell takes about 10 h from empty. Optional: change R18 to 2.0 kΩ for about 500 mA (about 4.5 h); only with a charger that supplies 500 mA or more. |
+| Charger | MCP73831. **Modified:** R18 (on PROG) changed from 4.7 kΩ (≈215 mA) to **2.0 kΩ (≈500 mA)**, the chip's maximum | Charges whenever USB is plugged in, awake or asleep. A 2000 mAh cell takes about 5 h from empty instead of 10. The chip slows the charge when it gets hot, so expect a little less in a closed case. Use a USB-C charger: a computer's USB 2.0 port is only specified for 500 mA in total. |
 | Protection | XB6096I2S | Over-discharge, over-charge and over-current. Up to 800 mA load (more with the "+1A Mode" trace, which this build doesn't need). |
 | Master switch | POWER button → 74LVC1G74 toggle latch → battery FETs | On by default when the battery is connected. It is only reachable with the case open, so use it as a storage/shipping switch and leave it on. |
 | 3V3 | AP7366 LDO, 600 mA | Always on while the latch is on. |
-| Battery sense | VBAT → 1.5 MΩ / 750 kΩ → GP43 (ADC3), switched off with 3V3 | `VBAT_DIVIDER 3` in `board.h`. |
+| Battery sense | VBAT → 1.5 MΩ / 750 kΩ → GP43 (ADC3), switched off with 3V3 | `VBAT_DIVIDER 3` in `board.h`. Used only if the fuel gauge is missing. |
 | VBUS sense | VBUS → 5.1 k / 5.1 k → radio WL_GPIO2 | Read through the CYW43 driver while awake. |
+
+**Charger modification (R18).** R18 is the resistor on the MCP73831's
+PROG pin (pin 5); charge current ≈ 1000 V / R. Find it next to the charger
+with the schematic, check it reads 4.7 kΩ, and replace it with a 2.0 kΩ
+1 % part of the same size (**⚠ verify** the footprint, probably 0402).
+
+**Charge status (STAT).** The MCP73831's STAT pin (pin 1) drives the red
+charge LED through 2 kΩ from VBUS. Solder a fine wire to the LED's pad
+that connects to STAT (check with continuity to pin 1 of the charger),
+then on the interface board: STAT → 12 kΩ → GP26, GP26 → 20 kΩ → GND.
+
+| STAT | GP26 | Meaning |
+|---|---|---|
+| Low | ≈0 V | Charging (or no USB; the firmware checks VBUS too) |
+| High (= VBUS) | ≈3.1 V | Charge complete |
+| High-impedance | ≈2 V, undefined | Charger disabled or fault (no battery); rare |
+
+Build with `CHG_STAT_WIRED=0` (in `board.h`) to skip the wire; the
+firmware then guesses from the battery voltage.
+
+**Fuel gauge (MAX17048).** A MAX17048 breakout (e.g. Adafruit 5580)
+measures the cell and reports state of charge with Maxim's ModelGauge
+algorithm, without a sense resistor or calibration. The firmware shows it
+as the battery icon and as "Battery 87% 3.92 V" in About.
+
+* Power the chip from the cell: the breakout's battery **+** and **−**
+  pads go to the battery leads at the Pico board's battery pads. Remove
+  its JST sockets to save height (§8.1).
+* Its I2C pull-up supply (VIN) goes to **3V3** (always on), SDA → GP34,
+  SCL → GP35. It has its own bus (I2C1, owned by core 0) because the DAC's
+  I2C0 pull-ups lose power during sleep, and the MAX17048 stops tracking
+  if SDA and SCL are both held low.
+* If the breakout has a power LED, cut its jumper.
+* **⚠ verify** the pad names on your breakout against its pinout.
+* Optional: without it, the battery icon falls back to the GP43 voltage.
 
 **Sleep ("off").** Holding ▶❙❙ for 2 s saves the resume point and calls
 `hal_power_off()`. It:
@@ -189,6 +234,9 @@ holds the few discrete parts. All parts are in the BOM.
 3V3 ──┬── piezo ──┬── C  Q3 MMBT3904 (NPN)
       └── 1k ─────┘    E ── GND
              GP17 ── 1k ── B
+
+charger STAT (red LED pad) ── 12k ──┬── GP26
+                                    └── 20k ── GND
 ```
 
 * **Q1** passes at most about 150 mA (card writes are the peaks). Any logic-
@@ -247,9 +295,9 @@ decodes the 32-bit packets as:
 
 Hardware:
 
-* The wheel's flex plugs into an **FPC adapter board** that matches its
-  pitch and pin count (**⚠ verify**: measure them, §7.1). Universal
-  0.5 mm / 1.0 mm FPC-to-DIP adapters come in most pin counts.
+* The wheel's flex is **8 pins at 0.5 mm pitch**. It plugs into an
+  8-pin 0.5 mm FPC-to-DIP adapter with a ZIF socket. Find which of the 8
+  pins are VCC, GND, CLK and DATA with §7.1.
 * Wheel VCC: **3V3**, always on (**⚠ verify** the voltage on a powered
   original board; the 4G logic runs at 3.3 V). Put the 1 µF capacitor on
   the interface board close to the adapter.
@@ -298,12 +346,14 @@ original piezo can be transplanted from the old logic board.
 
 ### 5.9 Hold switch and headphone jack
 
-The hold/jack flex plugs into its own **FPC adapter board**:
+The hold/jack flex is **12 pins at 0.5 mm pitch**. It plugs into a 12-pin
+0.5 mm FPC-to-DIP adapter with a ZIF socket. Find which pins are which
+with §7.2:
 
 * Hold switch: one side to GND, the other to GP16 (internal pull-up). Set
   `HOLD_ACTIVE_LOW` to match.
 * Jack: tip (L) → TLV320 HPL, ring (R) → HPR, sleeve → GND at the
-  TLV320 breakout. A detect contact, if present, can go to spare GP26.
+  TLV320 breakout. A detect contact, if present, can go to spare GP27.
 
 ## 6. Bill of materials
 
@@ -321,8 +371,9 @@ You need a multimeter, a cheap 8-channel 24 MHz logic analyser
 
 ### 7.1 Click wheel flex
 
-1. Photograph both sides of the flex and connector. Count pins and measure
-   the pitch: this picks the FPC adapter board.
+1. Photograph both sides of the flex and connector. The flex has 8 pins
+   at 0.5 mm pitch; note which side its contacts are on, because ZIF
+   sockets are either top- or bottom-contact.
 2. With the iPod unpowered, use continuity mode to find GND: the pins
    that connect to the wheel PCB's large copper areas or shield.
 3. Power the iPod (battery or dock). Measure each pin against GND. The
@@ -354,9 +405,49 @@ remote-connector contacts). Use the multimeter only:
   HOLD.
 * Jack: find tip (L), ring (R) and sleeve (GND) by continuity with a plug
   inserted, and a detect switch if there is one.
-* Count the pins and measure the pitch to pick its FPC adapter.
+* The flex has 12 pins at 0.5 mm pitch. Note which side its contacts
+  are on (top- or bottom-contact ZIF socket).
 
 ## 8. Mechanical layout and assembly
+
+### 8.1 Height budget
+
+The usable height inside the case is **14 mm**, from the inside of the
+metal back shell to the parts in the front shell (TFT, click wheel).
+
+| Layer | Height |
+|---|---|
+| Kapton lining on the back shell | 0.1 mm |
+| Foam tape under the battery | 0.5 mm |
+| 405080 LiPo | 4.0 mm (pouch cells can be up to 4.2 mm, and swell with age) |
+| Insulating sheet over the battery | 0.2 mm |
+| **Battery layer** | **≈4.8 mm** |
+| **Left for the boards, including their tape** | **≈9.2 mm** |
+
+**The boards don't fit as supplied.** The Pico LiPo 2 XL W is 9.9 mm tall
+including its connectors, and the TLV320 breakout is 7.1 mm tall
+including its 3.5 mm jack. The tallest parts are connectors this build
+doesn't need:
+
+* **Pico LiPo 2 XL W:** remove the **JST-PH battery socket** (hot air,
+  or plenty of flux and a wide tip) and solder the battery leads straight
+  to its two pads. **Mark the polarity before removing the socket.** Fit
+  the battery leads with strain relief (a dab of hot glue or Kapton). The
+  tallest remaining part is the USB-C socket. **⚠ verify** the height
+  after removal with calipers; it must be no more than about 8.5 mm to
+  leave room for the foam tape.
+* **TLV320 breakout:** remove the **3.5 mm jack** and the **speaker JST
+  socket**. Neither is used, because the headphones connect through the
+  HPL/HPR pads.
+* **microSD breakout, FPC adapters, interface board:** low already (about
+  3–4 mm with the socket). Keep wires flat and don't fit header pins
+  anywhere.
+
+If the Pico board still doesn't fit, use a **305080** LiPo (3.0 mm,
+roughly 1200–1500 mAh) instead. That gains 1 mm at the cost of about a
+third of the battery life.
+
+### 8.2 Stack
 
 The stack, from the back of the case to the front:
 
@@ -370,26 +461,24 @@ The stack, from the back of the case to the front:
 4. **Boards**, laid flat side by side and fixed with foam tape:
    * the **Pico LiPo 2 XL W** along the length of the case with its
      **USB-C at the bottom edge**, lined up with the old 30-pin dock
-     opening. Its JST battery socket then faces the top.
+     opening. Its battery pads (JST socket removed) then face the top.
    * the **TLV320 breakout** near the top edge, close to the headphone
      jack;
-   * the **microSD breakout** and the **interface board** in the remaining
-     space;
+   * the **microSD breakout**, the **fuel gauge** and the **interface
+     board** in the remaining space;
    * the three **FPC adapter boards** next to where each flex arrives:
      the wheel's and the display's from the front shell, the hold/jack
      flex at the top.
 5. **Front shell**: TFT behind the window in its frame, click wheel.
 
-Notes:
+### 8.3 Notes
 
-* **⚠ verify** the internal height with calipers. The 40 GB A1059 is
-  about 21 mm thick and the 20 GB about 16 mm. The board is 9.9 mm tall
-  including the USB-C socket, buttons and JST socket.
 * USB-C: a small 3D-printed insert in the dock opening holds the board's
   USB-C socket flush with the case.
 * Check the **battery polarity** against the + and − marks next to the
-  board's JST socket before plugging it in. Many 405080 cells are sold
-  with the opposite polarity, so you may need to swap the crimp pins.
+  board's battery pads before soldering. Many 405080 cells are sold with
+  their red and black leads in the opposite JST position to Pimoroni's,
+  so go by the board markings, not the plug.
 * Keep the battery lead and the flexes away from sharp shell edges. Keep
   the headphone wiring short and away from the SD and backlight wires.
 * Don't place anything where it can press the board's POWER button when
@@ -418,7 +507,7 @@ from USB-C and the battery.
 | Playing, screen off (RP2350 both cores ≈30 mA, SD ≈10 mA avg, TLV320 + headphones ≈10–15 mA, LDO and board ≈1 mA) | ≈55–65 mA |
 | Playing, backlight 60 % | ≈100–120 mA |
 | Bluetooth streaming, screen off | add ≈20–40 mA for the radio |
-| Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
+| Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, fuel gauge ≈3–25 µA, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
 
 With a 2000 mAh cell that is roughly **30 h** of playback with the screen
 off, and months of standby.
@@ -428,8 +517,8 @@ off, and months of standby.
 | Risk | Mitigation |
 |---|---|
 | Wheel protocol details (edge, voltage, whether the host must poll, CLK idle level) differ from the Rockbox-derived description | Capture first (§7.1). The PIO program, decoder and wake edge are small and easy to adapt. |
-| The wheel's or hold/jack flex doesn't fit any off-the-shelf FPC adapter | Transplant the matching connector from the old logic board onto an adapter of the same pitch, or solder the flex to a 0.5 mm breakout with fine wire. |
+| The wheel (8-pin) or hold/jack (12-pin) flex is too thick or too thin for the adapter's ZIF socket (most take 0.3 mm), or its contacts are on the wrong side | Buy adapters with the matching top- or bottom-contact socket. Or transplant the matching connector from the old logic board onto a 0.5 mm adapter. |
 | TLV320 register setup (written from the datasheet and Adafruit's drivers) needs adjusting | All of it is in `codec_tlv320.c`. Read registers back over I2C while debugging. |
 | TFT doesn't sit flush behind the window | Laser-cut or 3D-printed spacer. Choose a panel with a thin FPC exit. |
-| The stack is too tall for a 20 GB (16 mm) case | Use the 40 GB back shell, or a thinner battery (e.g. 305080). |
+| The stack is too tall for the 14 mm inside the case | Remove the unused connectors (§8.1). If it is still too tall, use a 305080 battery. |
 | exFAT and Microsoft licensing | FatFs's exFAT is fine for personal use. For distribution, consider FAT32-only (format the 64 GB card FAT32 with a tool, or `mkimage ... fat32`). |

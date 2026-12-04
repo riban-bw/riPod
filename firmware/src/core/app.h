@@ -3,3 +3,5 @@
 void app_init(void);        /* UI context, after player_init()            */
 void app_tick(void);        /* call continuously from the UI context      */
 void app_save_resume(void);
+void app_firmware_update(void);   /* wait for a computer, then restart into
+                                     the USB bootloader (MENU cancels)      */
