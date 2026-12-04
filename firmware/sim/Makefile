@@ -1,17 +1,16 @@
-# Desktop simulator build: `make` (TFT) or `make LCD=HD66753` (mono LCD).
+# Desktop simulator build: `make` -> build/ipodsim (headless, scripted).
 # `make gui` / `make fatgui` add the interactive SDL2 window (needs libsdl2-dev).
-LCD ?= ST7789
 CC      ?= cc
 TREMOR  := ../third_party/tremor
 CORE    := ../src/core
-BUILD   := build-$(LCD)
+BUILD   := build
 
 TREMOR_SRC := bitwise.c codebook.c dsp.c floor0.c floor1.c floor_lookup.c \
               framing.c info.c mapping0.c mdct.c misc.c res012.c vorbisfile.c
 CORE_SRC   := $(wildcard $(CORE)/*.c)
 SIM_SRC    := sim_main.c sim_hal.c
 
-CFLAGS  += $(EXTRA) -O2 -g -Wall -Wextra -Wno-unused-parameter -DDISPLAY_$(LCD)=1 \
+CFLAGS  += $(EXTRA) -O2 -g -Wall -Wextra -Wno-unused-parameter \
            -I$(CORE) -I$(TREMOR) -DHAVE_ALLOCA_H -fsanitize=address,undefined
 TFLAGS  := -O2 -g -w -I$(TREMOR) -DHAVE_ALLOCA_H -fsanitize=address
 
@@ -85,6 +84,12 @@ gui: $(BUILD)/ipodsim-gui
 fatgui: $(FBUILD)/ipodsim-gui $(FBUILD)/mkimage
 .PHONY: gui fatgui
 
+# ---- Host test of the TLV320DAC3100 clock solver (target code) ----
+$(BUILD)/test_codec_clk: test_codec_clk.c ../src/target/codec_tlv320_clk.h | $(BUILD)
+	$(CC) -O2 -Wall -Wextra -o $@ $<
+test_codec_clk: $(BUILD)/test_codec_clk
+.PHONY: test_codec_clk
+
 clean:
-	rm -rf build-*
+	rm -rf build build-fatfs
 .PHONY: clean

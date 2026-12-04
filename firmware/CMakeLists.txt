@@ -1,19 +1,20 @@
-# ribanPod firmware for the RP2350.
+# riPod firmware for the Pimoroni Pico LiPo 2 XL W (RP2350B + RM2 radio).
 #   ./scripts/fetch_deps.sh
-#   cmake -B build -DPICO_BOARD=pico2 [-DLCD=HD66753]
-#   cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON     (Bluetooth audio)
-#   cmake --build build -j       -> build/ribanpod.uf2
+#   cmake -B build              (needs PICO_SDK_PATH, Pico SDK 2.2.0 or later)
+#   cmake --build build -j       -> build/ripod.uf2
 cmake_minimum_required(VERSION 3.13)
 
-set(PICO_BOARD pico2 CACHE STRING "Board (pico2 for bring-up; custom board uses the same RP2350A)")
+# The board header is in boards/ until a Pico SDK release includes it.
+set(PICO_BOARD pimoroni_pico_lipo2xl_w)
+list(APPEND PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards)
 include(pico_sdk_import.cmake)
-project(ribanpod C CXX ASM)
+project(ripod C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-set(LCD ST7789 CACHE STRING "Display driver: ST7789 (replacement TFT) or HD66753 (original LCD)")
-set_property(CACHE LCD PROPERTY STRINGS ST7789 HD66753)
-option(BLUETOOTH "Bluetooth audio (A2DP source); needs a CYW43 board such as pico2_w" OFF)
+if (PICO_SDK_VERSION_STRING VERSION_LESS "2.2.0")
+    message(FATAL_ERROR "Pico SDK 2.2.0 or later is required (found ${PICO_SDK_VERSION_STRING})")
+endif ()
 
 set(TREMOR ${CMAKE_CURRENT_LIST_DIR}/third_party/tremor)
 set(FATFS  ${CMAKE_CURRENT_LIST_DIR}/third_party/fatfs/source)
@@ -27,24 +28,14 @@ set(TARGET_SRC
     src/target/hal_rp2350.c
     src/target/clickwheel.c
     src/target/audio_i2s.c
+    src/target/codec_tlv320.c
     src/target/lcd_st7789.c
-    src/target/lcd_hd66753.c
     src/target/sd_spi.c
     src/target/vfs_fatfs.c
     src/target/ffsystem.c
     src/target/usb_msc.c
-    src/target/usb_descriptors.c)
-if (BLUETOOTH)
-    if (NOT PICO_CYW43_SUPPORTED)
-        message(FATAL_ERROR "BLUETOOTH=ON needs a board with a CYW43 radio, e.g. -DPICO_BOARD=pico2_w")
-    endif ()
-    if (LCD STREQUAL "HD66753")
-        message(FATAL_ERROR "BLUETOOTH=ON is not compatible with LCD=HD66753 (pin conflict)")
-    endif ()
-    list(APPEND TARGET_SRC src/target/bt_a2dp.c)
-else ()
-    list(APPEND TARGET_SRC src/target/bt_none.c)
-endif ()
+    src/target/usb_descriptors.c
+    src/target/bt_a2dp.c)
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c
@@ -52,38 +43,29 @@ set(TREMOR_SRC
     ${TREMOR}/vorbisfile.c)
 set(FATFS_SRC ${FATFS}/ff.c ${FATFS}/ffunicode.c)
 
-add_executable(ribanpod ${CORE_SRC} ${TARGET_SRC} ${TREMOR_SRC} ${FATFS_SRC})
+add_executable(ripod ${CORE_SRC} ${TARGET_SRC} ${TREMOR_SRC} ${FATFS_SRC})
 
-pico_generate_pio_header(ribanpod ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.pio)
-pico_generate_pio_header(ribanpod ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
+pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.pio)
+pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
 
-target_include_directories(ribanpod PRIVATE
-    src/core src/target ${TREMOR} ${FATFS})
+target_include_directories(ripod PRIVATE
+    src/core src/target src/target/bt ${TREMOR} ${FATFS})   # bt/: btstack_config.h
 
-target_compile_definitions(ribanpod PRIVATE
-    DISPLAY_${LCD}=1
-    HAVE_ALLOCA_H=1
-    PICO_STACK_SIZE=0x4000          # core 0: directory walk + UI
-    PICO_DEFAULT_UART_TX_PIN=0
-    PICO_DEFAULT_UART_RX_PIN=1)
+# Core 0's 16 KB stack is set up in main.c (the linker script's 4 KB
+# scratch bank is too small), core 1's 48 KB stack in main.c too.
+target_compile_definitions(ripod PRIVATE HAVE_ALLOCA_H=1)
 
-if (BLUETOOTH)
-    target_compile_definitions(ribanpod PRIVATE BLUETOOTH=1)
-    target_include_directories(ribanpod PRIVATE src/target/bt)    # btstack_config.h
-    target_link_libraries(ribanpod
-        pico_cyw43_arch_threadsafe_background
-        pico_btstack_classic pico_btstack_sbc_encoder pico_btstack_cyw43
-        pico_flash)
-endif ()
-
-target_compile_options(ribanpod PRIVATE -O2 -Wall -Wno-unused-parameter)
+target_compile_options(ripod PRIVATE -O2 -Wall -Wno-unused-parameter)
 set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} PROPERTIES COMPILE_OPTIONS "-w")
 
-target_link_libraries(ribanpod
-    pico_stdlib pico_multicore
-    hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc hardware_clocks
-    tinyusb_device)
+target_link_libraries(ripod
+    pico_stdlib pico_multicore pico_flash
+    hardware_spi hardware_i2c hardware_dma hardware_pio hardware_pwm hardware_adc
+    hardware_clocks hardware_powman
+    tinyusb_device
+    pico_cyw43_arch_none            # Bluetooth only: background async context, no lwIP
+    pico_btstack_classic pico_btstack_sbc_encoder pico_btstack_cyw43)
 
-pico_enable_stdio_uart(ribanpod 1)
-pico_enable_stdio_usb(ribanpod 0)
-pico_add_extra_outputs(ribanpod)
+pico_enable_stdio_uart(ripod 1)
+pico_enable_stdio_usb(ripod 0)
+pico_add_extra_outputs(ripod)

@@ -28,7 +28,7 @@ static const uint8_t cfg[] = {
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) { (void)index; return cfg; }
 
-static const char *const strs[] = { NULL, "ribanPod", "ribanPod", "000001" };
+static const char *const strs[] = { NULL, "riPod", "riPod", "000001" };
 
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {

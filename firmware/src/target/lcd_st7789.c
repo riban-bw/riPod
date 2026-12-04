@@ -1,6 +1,6 @@
-/* ST7789V 320x240 IPS TFT over SPI0 with DMA (default display). */
+/* ST7789V 320x240 IPS TFT over SPI0 with DMA. The bare panel's FPC goes
+ * into an FPC-to-DIP adapter board (docs/HARDWARE.md section 5.6). */
 #include "config.h"
-#if defined(DISPLAY_ST7789)
 #include "board.h"
 #include "gfx.h"
 #include "hal.h"
@@ -103,12 +103,9 @@ void lcd_backlight(int pct)
     pwm_set_gpio_level(PIN_LCD_BL, (uint16_t)(pct * pct / 10));  /* ~gamma 2 */
 }
 
-void lcd_contrast(int pct) { (void)pct; }
-
 void lcd_sleep(bool s)
 {
     cmd(s ? 0x28 : 0x29, NULL, 0);    /* DISPOFF / DISPON */
     cmd(s ? 0x10 : 0x11, NULL, 0);    /* SLPIN / SLPOUT */
     sleep_ms(120);
 }
-#endif

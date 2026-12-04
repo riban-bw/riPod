@@ -1,6 +1,6 @@
 /* Hardware abstraction layer. The portable core (src/core) only talks to the
  * hardware through these functions. Implementations:
- *   src/target/   - RP2350 board
+ *   src/target/   - Pimoroni Pico LiPo 2 XL W (RP2350B + RM2 radio)
  *   sim/sim_hal.c - desktop simulator                                       */
 #pragma once
 #include <stdbool.h>
@@ -17,7 +17,6 @@ void     hal_player_yield(void);        /* UI waiting on the player: target
 void lcd_init(void);
 void lcd_update(int y0, int y1);
 void lcd_backlight(int percent);        /* 0 = off                           */
-void lcd_contrast(int percent);         /* mono LCD only; no-op on TFT       */
 void lcd_sleep(bool sleep);
 
 /* ---- click wheel ---- */
@@ -34,22 +33,26 @@ void hal_click(void);                   /* short piezo tick                   */
 int  hal_battery_mv(void);
 bool hal_charging(void);
 bool hal_usb_present(void);
-void hal_power_off(void);               /* releases the power latch           */
-void hal_audio_amp(bool on);            /* headphone amp enable               */
+void hal_power_off(void);               /* deep sleep until the wheel is
+                                           touched; the target reboots on
+                                           wake and never returns             */
+void hal_audio_amp(bool on);            /* headphone output on (else muted)   */
 
 /* ---- audio output (stereo interleaved int16) ---- */
 void     audio_init(void);
 void     audio_set_rate(uint32_t hz);   /* call only when queue is empty      */
 int16_t *audio_buffer_get(void);        /* NULL if no free buffer             */
+int      audio_buffer_frames(void);     /* max frames to write into a buffer
+                                           at the current rate                */
 void     audio_buffer_put(int16_t *buf, int frames);
 int      audio_queued_frames(void);
 void     audio_flush(void);             /* drop everything queued             */
 void     audio_pause(bool pause);
 
 /* ---- Bluetooth audio (A2DP source) ----------------------------------------
- * Targets without a Classic Bluetooth radio implement these as stubs
- * (src/target/bt_none.c) and bt_available() returns false, which hides the
- * Bluetooth menu. While a headset is streaming, audio goes to it instead
+ * Implemented by src/target/bt_a2dp.c (CYW43439 radio in the board's RM2
+ * module) and by the simulator. If the radio fails to start,
+ * bt_available() returns false, which hides the Bluetooth menu. While a headset is streaming, audio goes to it instead
  * of the DAC. All calls are from the UI context.                         */
 typedef enum { BT_OFF, BT_IDLE, BT_CONNECTING, BT_CONNECTED } bt_state_t;
 #define BT_MAX_DEVICES 8

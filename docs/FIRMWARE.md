@@ -1,14 +1,15 @@
-# ribanPod firmware
+# riPod firmware
 
-C11. Two targets: RP2350 (Raspberry Pi Pico SDK 2.x) and ESP32-S3
-(ESP-IDF 5.3 or later, see [ESP32-S3 build](#esp32-s3-build)).
+C11. One target: the **Pimoroni Pico LiPo 2 XL W** (RP2350B with an RM2
+Bluetooth module), built with the Raspberry Pi Pico SDK 2.2.0 or later.
+The hardware is described in [HARDWARE.md](HARDWARE.md).
 
 ## Layout
 
 ```
 firmware/
-├── CMakeLists.txt            RP2350 build (Pico SDK)
-├── esp32s3/                  ESP32-S3 build (ESP-IDF project)
+├── CMakeLists.txt            firmware build (Pico SDK)
+├── boards/                   board header, until a Pico SDK release has it
 ├── scripts/fetch_deps.sh     downloads Tremor + FatFs, patches ffconf.h
 ├── src/core/                 portable code: no SDK calls, runs in the simulator
 │   ├── app.c                 main loop: input → UI, backlight, sleep, disk mode
@@ -21,19 +22,21 @@ firmware/
 │   ├── player.c              queue, shuffle, repeat, seek, volume (core 1)
 │   ├── settings.c            persistent settings + resume point
 │   └── hal.h, vfs.h          the only interfaces to hardware
-├── src/target/               RP2350 drivers
-│   ├── main.c                core 0 = UI, core 1 = audio
+├── src/target/               Pico LiPo 2 XL W drivers
+│   ├── board.h               pin map
+│   ├── main.c                core 0 = UI + Bluetooth, core 1 = audio
 │   ├── clickwheel.c/.pio     PIO receiver for the wheel's serial packets
-│   ├── audio_i2s.c/.pio      PIO I2S + DMA ring buffer
+│   ├── audio_i2s.c/.pio      PIO I2S + DMA ring buffer, low-rate upsampling
+│   ├── codec_tlv320.c        TLV320DAC3100 setup over I2C (PLL from BCLK)
+│   ├── codec_tlv320_clk.h    clock-tree solver (also tested on the host)
 │   ├── lcd_st7789.c          SPI + DMA TFT driver
-│   ├── lcd_hd66753.c         original iPod LCD (experimental)
 │   ├── sd_spi.c              SD card SPI driver + FatFs diskio
 │   ├── vfs_fatfs.c           vfs.h on FatFs
 │   ├── ffsystem.c            FatFs mutexes shared by both cores
 │   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
-│   └── hal_rp2350.c          power latch, battery ADC, hold, piezo
-├── src/esp32s3/              ESP32-S3 drivers (vfs_fatfs, usb_msc and
-│                             usb_descriptors are shared from src/target)
+│   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
+│   └── hal_rp2350.c          peripheral power, deep sleep, battery, VBUS,
+│                             hold, piezo
 ├── sim/                      desktop simulator and tests
 └── tools/                    font generator, test-card generator
 ```
@@ -43,13 +46,23 @@ firmware/
 ```sh
 cd firmware
 ./scripts/fetch_deps.sh
-export PICO_SDK_PATH=/path/to/pico-sdk        # 2.1.x
-cmake -B build -DPICO_BOARD=pico2              # add -DLCD=HD66753 for the original LCD
-# or, with Bluetooth audio:
-# cmake -B build -DPICO_BOARD=pico2_w -DBLUETOOTH=ON
+export PICO_SDK_PATH=/path/to/pico-sdk        # 2.2.0 or later, with submodules
+cmake -B build
 cmake --build build -j
-# hold BOOTSEL, plug in USB, copy build/ribanpod.uf2 to the RP2350 drive
+# hold BOOT, switch the board off and on with POWER, then copy
+# build/ripod.uf2 to the RP2350 drive
 ```
+
+The board is fixed (`PICO_BOARD=pimoroni_pico_lipo2xl_w`). Its SDK header
+is only on the SDK's develop branch so far, so a copy lives in
+`firmware/boards/` and `CMakeLists.txt` adds that folder to
+`PICO_BOARD_HEADER_DIRS`. The SDK needs its `tinyusb`, `btstack` and
+`cyw43-driver` submodules; lwIP is not used (`pico_cyw43_arch_none`).
+
+Core 0 needs a 16 KB stack, but the SDK's linker script only has a 4 KB
+scratch bank for it, so `main()` switches core 0 to a static array before
+doing anything else. Core 1 gets its 48 KB stack from
+`multicore_launch_core1_with_stack()`.
 
 Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 
@@ -60,18 +73,54 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 | `WHEEL_INVERT` | `0` | Reverse scroll direction |
 | `WHEEL_SAMPLE_FALLING` | `0` | Sample wheel DATA on the falling CLK edge |
 | `WHEEL_DEBUG` | `0` | Print raw wheel packets on the UART |
-| `HD_ROW_STRIDE_SHIFT`, `HD_INVERT` | `5`, `0` | Original-LCD GRAM addressing and polarity |
+| `CODEC_DAC_HALF_DB` | `0` | TLV320 DAC gain in 0.5 dB steps (e.g. `-12` = −6 dB) |
+| `CODEC_HP_GAIN_DB` | `0` | TLV320 headphone driver gain, 0–9 dB |
 
-## Bluetooth audio (Pico 2 W)
+## Power, sleep and battery
 
-**Not yet built or run on hardware.** Written against Pico SDK 2.1.1 and the
-BTstack version it pins. The menu logic runs in the simulator.
+* **Sleep** (hold ▶❙❙ for 2 s, or HOLD on at boot): `hal_power_off()`
+  stops core 1, powers the codec's headphone drivers down, shuts the radio
+  down, makes every peripheral pin high-impedance, turns the peripheral
+  switch off (GP22 high) and puts the RP2350 into POWMAN state P1.7. The
+  wheel's CLK (GP11) falling edge wakes it. Waking is a cold boot;
+  `app_init()` restores the resume point. On the target `hal_power_off()`
+  never returns; in the simulator it does, and the app shows its sleeping
+  state instead.
+* **Battery:** GP43 (ADC3 on the RP2350B) reads VBAT ÷ 3, filtered.
+* **USB present:** read from the radio's WL_GPIO2 with
+  `cyw43_arch_gpio_get()`, cached for 250 ms, core 0 only. It reads false
+  if the radio failed to start.
+* **Charging:** the charger's STAT pin isn't connected to the RP2350, so
+  `hal_charging()` reports USB present and battery below 4.15 V (with
+  50 mV hysteresis).
 
-`-DBLUETOOTH=ON` (needs `PICO_BOARD=pico2_w` or another CYW43 board) adds
-an A2DP source: the player streams to Bluetooth headphones or speakers as
-SBC. The ESP32-S3 can't do this (its radio is Bluetooth LE only), and the
-plain RP2350 has no radio; both builds compile `src/target/bt_none.c`, and
-the menu stays hidden.
+## Audio output (TLV320DAC3100)
+
+* **Clocks:** no MCLK. The codec's PLL runs from BCLK (32 × fs).
+  `tlv_clk_solve()` picks R, J, NDAC, MDAC and DOSR for each rate within
+  the datasheet limits, preferring a power-of-two DOSR and
+  MDAC × DOSR ≥ 256. `sim/test_codec_clk.c` checks every rate from 8 to
+  192 kHz.
+* **Low rates:** the PLL needs BCLK ≥ 512 kHz (fs ≥ 16 kHz). For 8–12 kHz
+  files, `audio_set_rate()` runs I2S at 2× or 3× and `audio_buffer_put()`
+  repeats each frame. `audio_buffer_frames()` tells the player to decode
+  fewer frames per buffer to leave room.
+* **Threading:** I2C to the codec happens only on core 1:
+  `audio_set_rate()` from the player, and `audio_task()` from core 1's
+  loop to apply mute changes requested from either core
+  (`audio_output_enable()`). During sleep, core 0 calls
+  `codec_shutdown()` after stopping core 1.
+* **Mute:** the DAC is soft-muted while paused or stopped and while
+  audio goes to a Bluetooth headset.
+
+## Bluetooth audio
+
+**Builds, but not yet run on hardware.** The menu and AVRCP logic run in
+the simulator.
+
+The board's RM2 module (CYW43439) gives an A2DP source: the player streams
+to Bluetooth headphones or speakers as SBC. If the radio fails to start,
+`bt_available()` is false and the menu stays hidden.
 
 * **Menu:** Settings → Bluetooth. Turn it on, choose *Search for Devices*
   (about 10 s; only audio devices are listed), then select a device to pair
@@ -82,18 +131,19 @@ the menu stays hidden.
 * **Routing:** while a headset is streaming, the I2S DMA plays silence and
   a 10 ms BTstack timer pulls PCM from the same audio ring
   (`audio_pull()` in `audio_i2s.c`), encodes SBC and sends it. The
-  headphone amp is off meanwhile. If the headset disconnects, playback
+  wired output is muted meanwhile. If the headset disconnects, playback
   pauses (like a phone) and audio returns to the DAC.
 * **Sample rate:** a 44.1 ↔ 48 kHz track change suspends the stream,
   renegotiates the rate and restarts it.
 * **Where it runs:** BTstack runs from the CYW43 async context (a
-  low-priority interrupt on core 0, `pico_cyw43_arch_threadsafe_background`);
+  low-priority interrupt on core 0, `pico_cyw43_arch_none`, which uses the
+  threadsafe background context);
   the UI calls in under the same lock. A multicore critical section guards
   the audio ring. Saving link keys pauses core 1 briefly
   (`flash_safe_execute`), so pairing causes a short audio dropout.
-* **Memory:** BTstack, the SBC encoder and the CYW43 driver add roughly
-  40–60 KB of RAM, which leaves little headroom next to the budget below
-  when Tremor's heap is large. Measure on hardware.
+* **Memory:** BTstack, the SBC encoder and the CYW43 driver are included
+  in the static RAM figure below. Measure the free heap on hardware while
+  playing a large Vorbis file.
 * **Remote control (AVRCP):**
   * The headset's play, pause, stop, next, previous and fast-forward/rewind
     buttons control the player (fast-forward and rewind seek 5 s per
@@ -112,71 +162,14 @@ the menu stays hidden.
 * **Not implemented:** reconnection started by the headset, and AVRCP
   browsing and cover art.
 
-## ESP32-S3 build
-
-**Not yet built with ESP-IDF or run on hardware.** The drivers were
-written against the ESP-IDF v6.1 headers.
-
-Use an ESP32-S3 module with PSRAM, such as the ESP32-S3-DevKitC-1 N16R8.
-PSRAM holds Tremor's heap and the library sort chunk. Disk mode uses the
-S3's native USB.
-
-```sh
-cd firmware
-./scripts/fetch_deps.sh
-cd esp32s3
-idf.py set-target esp32s3
-idf.py build flash monitor     # console on UART0 (GPIO43/44)
-```
-
-`sdkconfig.defaults` assumes octal PSRAM. For a quad-PSRAM module (N8R2 and
-similar), use `CONFIG_SPIRAM_MODE_QUAD`. To set C build options such as
-`LCD_MADCTL` or `WHEEL_INVERT`, add them to `target_compile_definitions`
-in `esp32s3/main/CMakeLists.txt`.
-
-Pin map (`src/esp32s3/board.h`):
-
-| Function | GPIO | Notes |
-|---|---|---|
-| LCD SCK / MOSI / DC / CS / RST | 39 / 40 / 41 / 42 / 38 | SPI2 at 40 MHz |
-| LCD backlight | 21 | LEDC, 25 kHz |
-| Wheel DATA / CLK | 4 / 5 | 47 kΩ pull-ups to the always-on rail |
-| microSD CLK / CMD / D0–D3 | 12 / 11 / 13, 14, 9, 10 | SDMMC 4-bit, 40 MHz |
-| I2S DIN / BCLK / LRCK | 6 / 7 / 15 | PCM5102A, BCLK = 64 fs |
-| Amp enable | 16 | |
-| Hold switch / charger STAT | 17 / 18 | pulled up |
-| Piezo | 47 | LEDC, 4 kHz |
-| VBUS detect | 2 | 10k/20k divider; also the USB PHY's VBUS-valid input |
-| Battery ADC | 1 | ADC1 channel 0, 1M/1M divider |
-| Power latch SET_N / CLR_N | 8 / 48 | as in HARDWARE.md §5.3 |
-| USB D− / D+ | 19 / 20 | disk mode |
-
-How it differs from the RP2350 build:
-
-* **Click wheel:** there is no PIO, so every CLK edge raises a GPIO
-  interrupt that samples DATA. Packets are framed by the idle gap between
-  them (`WHEEL_GAP_US`, default 300). This is fine at tens of kHz;
-  confirm the wheel's CLK rate (HARDWARE.md §7.1) before relying on it.
-  `WHEEL_SAMPLE_FALLING` and `WHEEL_DEBUG` work as on the RP2350.
-* **Audio:** the player fills the same ring of buffers. A feeder task on
-  core 1 copies them into the ESP-IDF I2S driver, which sends silence when
-  nothing is queued so the DAC's clocks keep running.
-* **Storage:** the SDMMC host replaces SPI. The project's own FatFs is
-  compiled in, because ESP-IDF's FatFs has exFAT disabled; the top-level
-  `CMakeLists.txt` sets `COMPONENTS main` so the two never meet.
-* **Tasks:** UI in `app_main` on core 0; decoder (48 KB stack) and I2S
-  feeder on core 1.
-* **Original LCD:** not supported on this target (`LCD=HD66753` is
-  rejected). The S3 has too few free pins with octal PSRAM and 4-bit SD.
-
 ## Simulator and tests
 
 ```sh
 cd firmware/sim
-make                     # TFT build      -> build-ST7789/ipodsim
-make LCD=HD66753         # mono LCD build -> build-HD66753/ipodsim
-make fatsim              # FatFs + disk image build, plus mkimage
-make gui                 # interactive SDL2 window -> build-ST7789/ipodsim-gui
+make                     # headless build -> build/ipodsim
+make fatsim              # FatFs + disk image build, plus mkimage -> build-fatfs/
+make gui                 # interactive SDL2 window -> build/ipodsim-gui
+make test_codec_clk      # TLV320 clock solver test -> build/test_codec_clk
 ./run_tests.sh /tmp/ipt  # needs sox + oggenc to generate the test card
 ```
 
@@ -192,6 +185,8 @@ The simulator compiles `src/core` and Tremor unchanged (with
 AddressSanitizer). It replaces the HAL with a virtual clock, scripted wheel
 input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 
+* a valid TLV320DAC3100 clock setup for every sample rate (host build of
+  the target's `codec_tlv320_clk.h`);
 * a scripted UI walkthrough (menus, playback, volume, scrub, skip,
   settings, hold switch);
 * playback of every file in the test library: Vorbis at 44.1 and 48 kHz
@@ -206,10 +201,9 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
   scripted simulator saves the screen shown during each blocking delay of
   1 s or more as `splash_N.ppm`);
 * AVRCP (`avrcp.script`): headset buttons, absolute volume both ways, and
-  the track and play status reported to the headset;
-* the 160×128 4-gray build.
+  the track and play status reported to the headset.
 
-`sim/build-*-fatfs/mkimage card.img 1024 ~/Music` builds an exFAT (or
+`sim/build-fatfs/mkimage card.img 1024 ~/Music` builds an exFAT (or
 `fat32`) image with the firmware's own FatFs build. It is handy for
 preparing a card with `dd`.
 
@@ -219,10 +213,11 @@ preparing a card with `dd`.
 core 0 (UI)                                  core 1 (audio)
 ──────────────────────────────               ───────────────────────────
 app_tick() every 0.5 ms                       player_task() loop, WFE-paced
-  wheel_poll() ← PIO1 FIFO                      commands ← SPSC ring (16)
+  wheel_poll() ← PIO2 FIFO                      commands ← SPSC ring (16)
   input_feed() → events                         codec_read() → Tremor
   ui_event() → player_*() ──commands──►         volume → audio_buffer_put()
   ui_tick() → render → lcd_update()             DMA IRQ → PIO0 I2S
+  bt (BTstack, CYW43 background IRQ)            audio_task() → codec I2C
   ◄──── player_get_info() (seqlock snapshot) ── info: track, pos, state
   usb_task() (disk mode)
 Both cores use FatFs. Volume access is serialised by FF_FS_REENTRANT mutexes,
@@ -232,9 +227,10 @@ and each core has its own file handles (lib_handle_t).
 * **Audio buffering:** 8 × 1024-frame buffers (186 ms at 44.1 kHz). This
   absorbs SD latency while the UI reads the library. When the ring is
   empty or paused, the DMA plays a silence buffer so BCLK keeps running
-  (no DAC re-lock pops).
+  (the codec's PLL stays locked, no pops).
 * **Sample-rate changes** wait for the ring to drain, then retune the PIO
-  clock divider. Tracks at the same rate play gaplessly.
+  clock divider and reprogram the codec's PLL. Tracks at the same rate
+  play gaplessly.
 * **Elapsed time** = decoded frames − frames still queued. This keeps
   Now Playing in sync with what you hear.
 
@@ -242,7 +238,7 @@ and each core has its own file handles (lib_handle_t).
 
 The first boot (or Settings → Rescan Library, or a write from USB disk
 mode) walks the card. It indexes `.ogg`, `.oga` and `.wav` files and
-writes `/.ribanpod/`:
+writes `/.ripod/`:
 
 | File | Content |
 |---|---|
@@ -267,11 +263,15 @@ writes `/.ribanpod/`:
 * **Shuffle:** a keyed Feistel permutation of the play range (no RAM per
   song). The chosen song plays first.
 
-## Memory budget (RP2350, 520 KB SRAM)
+## Memory budget (RP2350B, 520 KB SRAM)
+
+The linked firmware uses about 290 KB of static RAM (framebuffer, audio
+ring, both stacks, BTstack and CYW43 buffers), which leaves about 220 KB
+of heap for Tremor and the library scan. The 8 MB PSRAM is not used yet.
 
 | Item | Size |
 |---|---|
-| Framebuffer, 320×240 RGB565 | 150 KB (40 KB for the 160×128 LCD) |
+| Framebuffer, 320×240 RGB565 | 150 KB |
 | Audio ring | 32 KB |
 | Core 1 stack (Tremor uses `alloca`) | 48 KB |
 | Core 0 stack | 16 KB |
@@ -307,11 +307,12 @@ on the card:
   blank lines in between are kept as gaps;
 * only the first 255 bytes are read, and long lines are cut off at the
   screen edge;
-* a missing or blank file gives `FW_NAME` ("ribanPod").
+* a missing or blank file gives `FW_NAME` ("riPod").
 
-The library folder was renamed from `/.ipodmicro` to `/.ribanpod` along
-with the rebrand. At boot, `app_init()` renames an old folder if there is
-no new one, so settings and the library database carry over.
+The library folder was renamed from `/.ipodmicro` to `/.ribanpod`, then
+to `/.ripod`, along with the rebrands. At boot, `app_init()` renames an old
+folder if there is no new one, so settings and the library database carry
+over.
 
 ## Not implemented yet / ideas
 
@@ -319,6 +320,11 @@ no new one, so settings and the library database carry over.
   libopus fixed-point are all embeddable.
 * Playlists (`.m3u`), On-The-Go playlist, ratings, album art.
 * Incremental rescans: compare file sizes and dates instead of a full walk.
-* Pause on headphone unplug (the jack switch is wired to spare GP16).
+* Pause on headphone unplug (wire the jack's detect switch to spare GP26).
+* Use the 8 MB PSRAM for a larger audio buffer, the library sort chunk or
+  album art.
+* Reboot into the bootloader from a menu, so firmware can be updated
+  without opening the case (today: hold BOOT and toggle the board's POWER
+  button).
 * RP2350 low-power states while playing: lower the clock to about 48 MHz
   when the decoder is well ahead.

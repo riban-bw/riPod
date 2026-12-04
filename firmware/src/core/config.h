@@ -1,31 +1,12 @@
 /* Build-time configuration shared by firmware and simulator. */
 #pragma once
 
-#define FW_NAME     "ribanPod"
+#define FW_NAME     "riPod"
 #define FW_VERSION  "0.1.0"
 
-/* ---- Display selection -------------------------------------------------
- * DISPLAY_ST7789  : replacement 2.0" 320x240 IPS TFT (default, recommended)
- * DISPLAY_HD66753 : original iPod 4G 160x128 4-gray LCD (experimental)    */
-#if !defined(DISPLAY_ST7789) && !defined(DISPLAY_HD66753)
-#define DISPLAY_ST7789 1
-#endif
-
-#if defined(DISPLAY_HD66753)
-#define LCD_W        160
-#define LCD_H        128
-#define LCD_GRAY     1
-#define UI_TITLE_H   16
-#define UI_ROW_H     16
-#define UI_MARGIN    4
-#define FONT_MENU    font_menu_s
-#define FONT_TITLE   font_title_s
-#define FONT_SMALL   font_small_s
-#define FONT_NP      font_np_s
-#else
+/* ---- Display: 2.0" 320x240 ST7789V IPS TFT (landscape) ------------------ */
 #define LCD_W        320
 #define LCD_H        240
-#define LCD_GRAY     0
 #define UI_TITLE_H   24
 #define UI_ROW_H     27
 #define UI_MARGIN    10
@@ -33,7 +14,6 @@
 #define FONT_TITLE   font_title_l
 #define FONT_SMALL   font_small_l
 #define FONT_NP      font_np_l
-#endif
 #define UI_ROWS      ((LCD_H - UI_TITLE_H) / UI_ROW_H)
 
 /* ---- Audio --------------------------------------------------------------- */
@@ -42,8 +22,9 @@
 #define VOLUME_STEPS       32       /* 0 = mute, 32 = 0 dB, 1.5 dB per step  */
 
 /* ---- Library ------------------------------------------------------------- */
-#define LIB_DIR            "/.ribanpod"
-#define LIB_DIR_OLD        "/.ipodmicro"   /* renamed to LIB_DIR at boot     */
+#define LIB_DIR            "/.ripod"
+#define LIB_DIR_OLD        "/.ribanpod"    /* earlier names, renamed to      */
+#define LIB_DIR_OLDER      "/.ipodmicro"   /* LIB_DIR at boot                */
 
 /* ---- Splash screen (startup and wake) ------------------------------------
  * Up to SPLASH_LINES lines of text from SPLASH_FILE on the card; FW_NAME if

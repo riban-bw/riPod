@@ -32,7 +32,6 @@ static void lcd_changed(void) { if (sim_lcd_hook) sim_lcd_hook(); }
 void lcd_init(void) {}
 void lcd_update(int y0, int y1) { (void)y0; (void)y1; lcd_changed(); }
 void lcd_backlight(int p) { backlight_pct = p; lcd_changed(); }
-void lcd_contrast(int p) { (void)p; }
 void lcd_sleep(bool s) { lcd_asleep = s; lcd_changed(); }
 
 void sim_fb_rgb(uint8_t *rgb, bool show_sleep)
@@ -43,11 +42,6 @@ void sim_fb_rgb(uint8_t *rgb, bool show_sleep)
             uint8_t r = (uint8_t)((c >> 11) << 3 | (c >> 13));
             uint8_t g = (uint8_t)(((c >> 5) & 63) << 2 | ((c >> 9) & 3));
             uint8_t b = (uint8_t)((c & 31) << 3 | ((c >> 2) & 7));
-            if (LCD_GRAY) {        /* show what the 4-level panel would show */
-                int l = (r * 77 + g * 151 + b * 28) >> 8;
-                int lvl = (l + 42) / 85;            /* 0..3 */
-                r = g = b = (uint8_t)(lvl * 85);
-            }
             if (!backlight_pct) { r /= 4; g /= 4; b /= 4; }
             if (show_sleep && lcd_asleep) r = g = b = 0;
             *rgb++ = r; *rgb++ = g; *rgb++ = b;
@@ -244,6 +238,7 @@ void (*sim_audio_sink)(const int16_t *frames, int n, uint32_t rate);
 void audio_init(void) {}
 void audio_set_rate(uint32_t hz) { a_rate = hz; printf("[sim] audio rate %u\n", hz); }
 int16_t *audio_buffer_get(void) { return a_count < AUDIO_NUM_BUFS ? abuf[a_head] : NULL; }
+int audio_buffer_frames(void) { return AUDIO_BUF_FRAMES; }
 void audio_buffer_put(int16_t *b, int frames)
 {
     (void)b;

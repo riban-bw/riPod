@@ -287,7 +287,7 @@ void player_task(void)
         }
         int16_t *b = audio_buffer_get();
         if (!b) break;
-        int n = codec_read(cur, b, AUDIO_BUF_FRAMES);
+        int n = codec_read(cur, b, audio_buffer_frames());
         if (n <= 0) {
             advance(+1, false);
             if (!cur) return;

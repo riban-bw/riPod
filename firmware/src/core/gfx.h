@@ -21,9 +21,7 @@ typedef struct {
     const uint8_t *bits;        /* 4bpp alpha                               */
 } font_t;
 
-extern const font_t font_menu_l, font_title_l, font_small_l;
-extern const font_t font_menu_s, font_title_s, font_small_s;
-extern const font_t font_np_l, font_np_s;
+extern const font_t font_menu_l, font_title_l, font_small_l, font_np_l;
 
 extern color_t gfx_fb[LCD_H][LCD_W];
 

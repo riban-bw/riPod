@@ -1,4 +1,4 @@
-/* BTstack configuration for the Bluetooth (Pico 2 W) build, based on
+/* BTstack configuration for the Pico LiPo 2 XL W (RM2 / CYW43439), based on
  * pico-examples' pico_w/bt/config/btstack_config.h for SDK 2.1.1. Only the
  * A2DP source and AVRCP target + controller are used, but the Pico SDK
  * compiles every Classic profile, so the pool sizes follow the example's. */

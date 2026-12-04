@@ -1,9 +1,10 @@
-/* Bluetooth audio for the Pico 2 W (CYW43439): an A2DP source that streams
- * the player's output to headphones or a speaker as SBC. Built only with
- * -DBLUETOOTH=ON.
+/* Bluetooth audio through the Pico LiPo 2 XL W's RM2 module (CYW43439): an
+ * A2DP source that streams the player's output to headphones or a speaker
+ * as SBC. bt_init() also starts the CYW43 driver, which the board needs for
+ * VBUS sense (WL_GPIO2).
  *
- * BTstack runs from the CYW43 async context (pico_cyw43_arch_threadsafe_
- * background), i.e. in a low-priority interrupt on core 0. The bt_* calls
+ * BTstack runs from the CYW43 async context (pico_cyw43_arch_none, which
+ * uses the threadsafe background context), i.e. in a low-priority interrupt on core 0. The bt_* calls
  * come from the UI loop on core 0 and take the same lock. A 10 ms BTstack
  * timer pulls PCM out of the audio ring (audio_pull), encodes it to SBC and
  * sends it when the link is ready, following BTstack's a2dp_source_demo.
@@ -23,6 +24,7 @@
 #include "config.h"
 #include "hal.h"
 #include "pico/cyw43_arch.h"
+#include "target.h"
 
 #define INQUIRY_1280MS   8          /* ~10 s */
 #define AUDIO_TIMER_MS   10
@@ -548,12 +550,16 @@ static void hci_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_
 /* Public (UI context)                                                 */
 /* ------------------------------------------------------------------ */
 
+static bool radio_ok;
+bool bt_radio_ok(void) { return radio_ok; }
+
 void bt_init(void)
 {
     if (cyw43_arch_init()) {                    /* also starts BTstack */
         printf("bt: CYW43 init failed\n");
         return;
     }
+    radio_ok = true;
     LOCK();
     l2cap_init();
     sdp_init();

@@ -174,16 +174,16 @@ void app_init(void)
 
     mounted = vfs_mount();
     if (mounted) {
-        /* Library and settings from before the rename to ribanPod. */
+        /* Library and settings from before the renames to ribanPod and
+         * then riPod. */
         vfs_dir *d = vfs_opendir(LIB_DIR);
         if (d) vfs_closedir(d);
-        else vfs_rename(LIB_DIR_OLD, LIB_DIR);
+        else if (!vfs_rename(LIB_DIR_OLD, LIB_DIR)) vfs_rename(LIB_DIR_OLDER, LIB_DIR);
     }
     ui_splash();                       /* reads the card, so after mounting */
     uint32_t splash_at = hal_millis();
     settings_load();
     lcd_backlight(settings.brightness);
-    if (LCD_GRAY) lcd_contrast(settings.brightness);
     bool have_lib = mounted && lib_load();
     splash_wait(splash_at);
     if (!mounted) {
@@ -207,7 +207,7 @@ static void go_to_sleep(void)
     hal_delay_ms(600);
     backlight(false);
     lcd_sleep(true);
-    hal_power_off();          /* returns only while USB power keeps us on */
+    hal_power_off();          /* on the target this sleeps and never returns */
     sleeping = true;
 }
 

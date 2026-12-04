@@ -1,12 +1,35 @@
-/* Board-level HAL: time, power latch, battery, hold switch, piezo. */
+/* Board-level HAL for the Pimoroni Pico LiPo 2 XL W: time, peripheral
+ * power, deep sleep, battery, USB, hold switch and piezo.
+ *
+ * Power (docs/HARDWARE.md section 5.2):
+ *   - The board's own power button and latch switch the battery on and off.
+ *     Leave it on; it is only a master switch for storage and shipping.
+ *   - "Off" (hold PLAY) is RP2350 deep sleep: POWMAN state P1.7 with only
+ *     the always-on domain powered, woken by the click wheel's CLK line.
+ *     The 3V3 rail and the wheel stay powered. The display, microSD card
+ *     and DAC are on a P-MOSFET switch (PIN_PERIPH_EN_N) that is turned
+ *     off first, and the radio is shut down. Waking reboots the firmware,
+ *     which resumes where it left off.
+ *   - Charging is done by the board's MCP73831 whenever USB is plugged in,
+ *     awake or asleep. */
 #include "audio_sink.h"
 #include "board.h"
+#include "codec_tlv320.h"
 #include "hal.h"
+#include "target.h"
 #include "hardware/adc.h"
 #include "hardware/gpio.h"
+#include "hardware/powman.h"
 #include "hardware/pwm.h"
 #include "hardware/sync.h"
+#include "hardware/uart.h"
+#include "pico/cyw43_arch.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
+
+/* Battery at or above this while on USB counts as charged (the MCP73831
+ * holds 4.20 V in its constant-voltage phase). */
+#define CHG_FULL_MV 4150
 
 uint32_t hal_millis(void)          { return to_ms_since_boot(get_absolute_time()); }
 void     hal_delay_ms(uint32_t ms) { sleep_ms(ms); }
@@ -22,28 +45,19 @@ static void in_pullup(uint pin)
 
 void board_init(void)
 {
-    /* Set the power latch first (docs/HARDWARE.md 5.3). The wheel's clock
-     * edge or VBUS turned the regulator on; PRE makes it stick. */
-    gpio_init(PIN_PWR_CLR_N);
-    gpio_set_dir(PIN_PWR_CLR_N, true);
-    gpio_put(PIN_PWR_CLR_N, 1);
-    gpio_init(PIN_PWR_SET_N);
-    gpio_set_dir(PIN_PWR_SET_N, true);
-    gpio_put(PIN_PWR_SET_N, 0);
-    busy_wait_us(10);
-    gpio_put(PIN_PWR_SET_N, 1);
+    /* Hold the DAC in reset, then power the peripherals. */
+    gpio_init(PIN_CODEC_RST);
+    gpio_set_dir(PIN_CODEC_RST, true);
+    gpio_put(PIN_CODEC_RST, 0);
+    gpio_init(PIN_PERIPH_EN_N);
+    gpio_set_dir(PIN_PERIPH_EN_N, true);
+    gpio_put(PIN_PERIPH_EN_N, 0);
+    sleep_ms(5);                          /* rail and card power-up */
 
     in_pullup(PIN_HOLD);
-    in_pullup(PIN_CHG_N);
-    gpio_init(PIN_VBUS_DET);
-    gpio_set_dir(PIN_VBUS_DET, false);
-
-    gpio_init(PIN_AMP_EN);
-    gpio_set_dir(PIN_AMP_EN, true);
-    gpio_put(PIN_AMP_EN, 0);
 
     adc_init();
-    adc_gpio_init(PIN_VBAT_ADC);
+    adc_gpio_init(PIN_VBAT_SENSE);
 
     gpio_set_function(PIN_PIEZO, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(PIN_PIEZO);
@@ -72,33 +86,108 @@ void hal_click(void)
     add_alarm_in_us(1500, click_off, NULL, true);
 }
 
+/* ---- battery, USB, charging ---- */
+
+static int vbat_filt;
+
 int hal_battery_mv(void)
 {
-    static int filt;
+    /* GP43 sees VBAT / 3 (1M5 / 750k on the board, switched by 3V3). */
     adc_select_input(VBAT_ADC_INPUT);
     uint32_t sum = 0;
     for (int i = 0; i < 16; i++) sum += adc_read();
     int mv = (int)(sum * 3300u * VBAT_DIVIDER / (16u * 4095u));
-    filt = filt ? (filt * 7 + mv) / 8 : mv;    /* smooth out load ripple */
-    return filt;
+    vbat_filt = vbat_filt ? (vbat_filt * 7 + mv) / 8 : mv;   /* smooth out load ripple */
+    return vbat_filt;
 }
 
-bool hal_charging(void)    { return gpio_get(PIN_CHG_N) == 0; }
-bool hal_usb_present(void) { return gpio_get(PIN_VBUS_DET); }
+/* VBUS sense is on the radio's WL_GPIO2, so it needs the CYW43 running.
+ * Each read is an SPI transaction to the radio: cache it. Core 0 only. */
+bool hal_usb_present(void)
+{
+    static bool     usb;
+    static uint32_t read_at;
+    static bool     read_once;
+    if (!bt_radio_ok()) return false;
+    uint32_t now = hal_millis();
+    if (!read_once || now - read_at >= 250) {
+        usb = cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN);
+        read_at = now;
+        read_once = true;
+    }
+    return usb;
+}
 
-/* The headphone amp is off while audio goes to a Bluetooth headset. */
+/* The MCP73831's STAT pin only drives the board's red LED, so infer
+ * charging from USB power and the battery voltage (with hysteresis). */
+bool hal_charging(void)
+{
+    static bool chg;
+    if (!hal_usb_present()) return chg = false;
+    int mv = vbat_filt ? vbat_filt : hal_battery_mv();
+    if (mv >= CHG_FULL_MV) chg = false;
+    else if (mv < CHG_FULL_MV - 50) chg = true;
+    return chg;
+}
+
+/* ---- headphone output ---- */
+
+/* Muted while audio goes to a Bluetooth headset. */
 static volatile bool amp_wanted;
 void hal_audio_amp(bool on) { amp_wanted = on; board_amp_update(); }
-void board_amp_update(void) { gpio_put(PIN_AMP_EN, amp_wanted && !audio_sink_is_bt()); }
+void board_amp_update(void) { audio_output_enable(amp_wanted && !audio_sink_is_bt()); }
+
+/* ---- deep sleep ---- */
+
+/* Every pin that leads to the switched peripheral rail (plus the backlight
+ * and piezo drivers): made high-impedance before the rail goes off, so
+ * nothing back-powers through them. External resistors hold the MOSFET
+ * gates off. */
+static const uint8_t periph_pins[] = {
+    PIN_LCD_SCK, PIN_LCD_MOSI, PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_RST, PIN_LCD_BL,
+    PIN_SD_SCK, PIN_SD_MOSI, PIN_SD_MISO, PIN_SD_CS,
+    PIN_I2C_SDA, PIN_I2C_SCL, PIN_I2S_DIN, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_CODEC_RST,
+    PIN_PIEZO,
+};
+
+static void __attribute__((noreturn)) sleep_until_wheel(void)
+{
+    /* P1.7: everything but the always-on domain off. On wake the chip
+     * boots normally (P0.3: switched core and XIP cache on). */
+    powman_timer_start();
+    powman_set_debug_power_request_ignored(true);    /* sleep even with SWD attached */
+    powman_power_state off = POWMAN_POWER_STATE_NONE;
+    powman_power_state on  = POWMAN_POWER_STATE_NONE;
+    on = powman_power_state_with_domain_on(on, POWMAN_POWER_DOMAIN_SWITCHED_CORE);
+    on = powman_power_state_with_domain_on(on, POWMAN_POWER_DOMAIN_XIP_CACHE);
+
+    /* The wheel's CLK idles high (47k pull-up) and pulses low while the
+     * wheel is touched or pressed: wake on its falling edge. */
+    gpio_init(PIN_WHEEL_CLK);
+    gpio_set_dir(PIN_WHEEL_CLK, false);
+    powman_enable_gpio_wakeup(0, PIN_WHEEL_CLK, true, false);
+
+    if (powman_configure_wakeup_state(off, on)) {
+        for (int i = 0; i < 4; i++) powman_hw->boot[i] = 0;   /* cold boot on wake */
+        powman_set_power_state(off);
+    }
+    for (;;) __wfi();
+}
 
 void hal_power_off(void)
 {
     hal_audio_amp(false);
-    sleep_ms(20);
-    gpio_put(PIN_PWR_CLR_N, 0);         /* latch cleared: regulator off... */
-    sleep_ms(200);                      /* ...unless USB is powering us    */
-    gpio_put(PIN_PWR_CLR_N, 1);
-    gpio_put(PIN_PWR_SET_N, 0);         /* still alive: re-arm the latch   */
-    busy_wait_us(10);
-    gpio_put(PIN_PWR_SET_N, 1);
+    /* Stop the audio core (I2S DMA, codec I2C), then quiet the codec. */
+    multicore_reset_core1();
+    codec_shutdown();
+    if (bt_radio_ok()) cyw43_arch_deinit();          /* WL_ON low */
+
+    for (unsigned i = 0; i < sizeof periph_pins; i++) {
+        gpio_init(periph_pins[i]);                    /* SIO input */
+        gpio_disable_pulls(periph_pins[i]);
+    }
+    gpio_put(PIN_PERIPH_EN_N, 1);                     /* display, SD, DAC off */
+
+    uart_tx_wait_blocking(uart0);
+    sleep_until_wheel();
 }

@@ -4,11 +4,7 @@
 #include "font_menu_l.h"
 #include "font_title_l.h"
 #include "font_small_l.h"
-#include "font_menu_s.h"
-#include "font_title_s.h"
-#include "font_small_s.h"
 #include "font_np_l.h"
-#include "font_np_s.h"
 
 color_t gfx_fb[LCD_H][LCD_W];
 

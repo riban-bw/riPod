@@ -1,85 +1,76 @@
-/* RP2350A pin assignment. Matches docs/HARDWARE.md section 4.
- * All pins are also usable on a Raspberry Pi Pico 2 for bench bring-up
- * (GP23/24/25/29 are reserved on that board and are not used here, except
- * GP24 which is the Pico 2's own VBUS sense and is used for that purpose).
+/* Pin assignment for the Pimoroni Pico LiPo 2 XL W (PIM776: RP2350B, RM2
+ * radio, 16 MB flash, 8 MB PSRAM, MCP73831 LiPo charger). Matches
+ * docs/HARDWARE.md section 4.
  *
- * BLUETOOTH builds (Pico 2 W, or a custom board with a CYW43439 / RM2
- * module): GP23, GP24, GP25 and GP29 belong to the radio's SPI bus, so VBUS
- * sense moves to GP16 and the original LCD is not available. */
+ * Used inside the board and not available here:
+ *   GP23, GP24, GP25, GP29  RM2 radio (WL_ON, data, CS, clock)
+ *   GP30                    BOOT/USER button (wakes into the bootloader)
+ *   GP43                    battery sense, VBAT / 3 (1M5 / 750k)
+ *   GP47                    PSRAM chip select (PSRAM unused)
+ *   WL_GPIO0 / WL_GPIO2     user LED / VBUS sense, read through the radio
+ * The charger's STAT output only drives the red LED; it is not readable. */
 #pragma once
 
-#ifndef BLUETOOTH
-#define BLUETOOTH 0
-#endif
-#if BLUETOOTH && defined(DISPLAY_HD66753)
-#error "The Bluetooth build needs GP23/25/29, which the original LCD uses"
-#endif
-
-/* Debug UART (test pads) */
+/* Debug UART (header pins 1-2) */
 #define PIN_UART_TX     0
 #define PIN_UART_RX     1
 
-/* ST7789 TFT on SPI0 */
+/* ST7789V TFT on SPI0, through its FPC adapter board */
 #define LCD_SPI         spi0
-#define PIN_LCD_SCK     2
-#define PIN_LCD_MOSI    3
-#define PIN_LCD_DC      4
-#define PIN_LCD_CS      5
-#define PIN_LCD_RST     6
-#define PIN_LCD_BL      7       /* PWM 3B -> backlight LED driver EN/PWM   */
+#define PIN_LCD_SCK     2       /* SPI0 SCK                                  */
+#define PIN_LCD_MOSI    3       /* SPI0 TX                                   */
+#define PIN_LCD_DC      6
+#define PIN_LCD_CS      7
+#define PIN_LCD_RST     8
+#define PIN_LCD_BL      9       /* PWM 4B -> backlight N-MOSFET gate         */
 #define LCD_SPI_HZ      62500000
 
-/* Original iPod LCD (HD66753-compatible, 8080 8-bit bus), DISPLAY_HD66753.
- * Data pins need not be contiguous: a lookup table maps byte -> GPIO mask. */
-#define PIN_HD_D0       2
-#define PIN_HD_D1       3
-#define PIN_HD_D2       4
-#define PIN_HD_D3       5
-#define PIN_HD_D4       6
-#define PIN_HD_D5       21
-#define PIN_HD_D6       23
-#define PIN_HD_D7       25
-#define PIN_HD_RS       29
-#define PIN_HD_WR       16
-/* CS tied low, RD tied high, RESET via RC on the adapter board. */
+/* TLV320DAC3100 control on I2C0 (also the board's Qw/ST connector) */
+#define CODEC_I2C       i2c0
+#define PIN_I2C_SDA     4
+#define PIN_I2C_SCL     5
+#define CODEC_I2C_HZ    400000
 
-/* Click wheel: DATA and CLK must be consecutive (PIO `wait pin`). */
-#define PIN_WHEEL_DATA  8
-#define PIN_WHEEL_CLK   9
+/* Click wheel: DATA and CLK must be consecutive (PIO `wait pin`).
+ * CLK is also the wake-up source from deep sleep. */
+#define PIN_WHEEL_DATA  10
+#define PIN_WHEEL_CLK   11
 
-/* microSD on SPI1 */
+/* microSD on SPI1, through its breakout board */
 #define SD_SPI          spi1
-#define PIN_SD_SCK      10
-#define PIN_SD_MOSI     11
-#define PIN_SD_MISO     12
+#define PIN_SD_MISO     12      /* SPI1 RX                                   */
 #define PIN_SD_CS       13
+#define PIN_SD_SCK      14      /* SPI1 SCK                                  */
+#define PIN_SD_MOSI     15      /* SPI1 TX                                   */
 #define SD_SPI_HZ_INIT  400000
 #define SD_SPI_HZ       25000000
 
 /* Status / misc */
-#define PIN_CHG_N       14      /* charger STAT, open drain, low = charging */
-#define PIN_HOLD        15      /* hold switch, pulled up                    */
+#define PIN_HOLD        16      /* hold switch to GND, internal pull-up      */
 #define HOLD_ACTIVE_LOW 1
-/* GP16: spare (HD66753 build uses it as WR; Bluetooth build: VBUS sense) */
 #define PIN_PIEZO       17      /* PWM 0B -> piezo via NPN                   */
 
-/* I2S to PCM5102A: BCLK and LRCK must be consecutive (PIO side-set). */
+/* I2S to the TLV320DAC3100: BCLK and LRCK must be consecutive (PIO
+ * side-set). The codec's PLL runs from BCLK, so MCLK is not used. */
 #define PIN_I2S_DIN     18
 #define PIN_I2S_BCLK    19
 #define PIN_I2S_LRCK    20
-#define PIN_AMP_EN      22      /* TPA6132A2 EN (and DAC XSMT via RC)        */
+#define PIN_CODEC_RST   21      /* TLV320DAC3100 RST, active low             */
 
-#if BLUETOOTH
-#define PIN_VBUS_DET    16      /* VBUS through 10k/20k divider (GP24 = radio) */
-#else
-#define PIN_VBUS_DET    24      /* VBUS through 10k/20k divider              */
-#endif
-#define PIN_VBAT_ADC    26      /* ADC0: battery through 1M/1M divider       */
-#define VBAT_ADC_INPUT  0
-#define VBAT_DIVIDER    2
-#define PIN_PWR_CLR_N   27      /* power latch (74LVC1G74) CLR: low = off    */
-#define PIN_PWR_SET_N   28      /* power latch PRE: pulse low = stay on      */
+/* Peripheral power: P-MOSFET high-side switch that feeds the display
+ * logic, the microSD card and the DAC from 3V3. Low = on. A 100k pull-up
+ * on the gate keeps it off while the RP2350 sleeps. */
+#define PIN_PERIPH_EN_N 22
 
-/* PIO / DMA allocation */
+/* Battery sense (on the board): GP43 = ADC3 on the RP2350B */
+#define PIN_VBAT_SENSE  43
+#define VBAT_ADC_INPUT  (PIN_VBAT_SENSE - 40)
+#define VBAT_DIVIDER    3
+
+/* Spare on the headers: GP26-28, GP31-39, GP44-46.
+ * Suggested: GP26 for the headphone jack's detect switch (not used yet). */
+
+/* PIO allocation. The CYW43 driver claims a free state machine on any PIO
+ * (bt_init() runs first); the wheel gets PIO2 to itself. */
 #define AUDIO_PIO       pio0
-#define WHEEL_PIO       pio1
+#define WHEEL_PIO       pio2

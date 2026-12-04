@@ -1,7 +1,11 @@
-/* I2S output: PIO state machine fed by one DMA channel from a ring of
- * buffers. Runs entirely on core 1 (the DMA IRQ is enabled there). When
- * the ring is empty or paused a silence buffer keeps BCLK/LRCK running so
- * the DAC's PLL stays locked (no pops on resume).
+/* I2S output to the TLV320DAC3100: PIO state machine fed by one DMA channel
+ * from a ring of buffers. Runs entirely on core 1 (the DMA IRQ is enabled
+ * there, and the codec's I2C is only used from here). When the ring is
+ * empty or paused a silence buffer keeps BCLK/LRCK running so the codec's
+ * PLL, which runs from BCLK, stays locked (no pops on resume).
+ *
+ * The codec's PLL needs BCLK >= 512 kHz, i.e. fs >= 16 kHz. Lower rates
+ * (8 to 12 kHz files) are sent at 2x or 3x with each frame repeated.
  *
  * In Bluetooth builds the ring has a second consumer: when the sink is
  * Bluetooth the DMA plays silence and the A2DP encoder (core 0) drains the
@@ -10,6 +14,8 @@
 #include "audio_i2s.pio.h"
 #include "audio_sink.h"
 #include "board.h"
+#include "codec_tlv320.h"
+#include "codec_tlv320_clk.h"
 #include "config.h"
 #include "hal.h"
 #include "hardware/clocks.h"
@@ -26,7 +32,10 @@ static volatile int tail_off;             /* frames of bufs[tail] already consum
 static volatile bool playing_real;        /* DMA is on bufs[tail] (not silence) */
 static volatile bool paused = true;
 static volatile bool sink_bt;
-static uint32_t rate = 44100;
+static uint32_t rate = 44100;            /* I2S rate (after upsampling) */
+static int      up = 1;                  /* I2S frames per source frame */
+static bool     codec_ok;
+static volatile bool out_want, out_on;   /* headphone output unmuted    */
 static critical_section_t cs;
 static uint32_t silence[256];
 static int      dma_ch;
@@ -91,16 +100,32 @@ void audio_init(void)
     dma_channel_set_irq0_enabled(dma_ch, true);
     irq_set_enabled(DMA_IRQ_0, true);
     start_dma(silence, sizeof silence / 4);
+
+    /* BCLK is running now, so the codec's PLL can lock. */
+    codec_ok = codec_init() && codec_set_rate(rate);
+}
+
+void audio_output_enable(bool on) { out_want = on; }
+
+void audio_task(void)
+{
+    if (out_want != out_on) {
+        out_on = out_want;
+        if (codec_ok) codec_mute(!out_on);
+    }
 }
 
 void audio_set_rate(uint32_t hz)
 {
     /* PIO runs at 64 x fs. The fractional divider adds a little jitter that
-     * the PCM5102A's PLL tolerates; for 44.1k-family purity run clk_sys at a
+     * the codec's PLL tolerates; for 44.1k-family purity run clk_sys at a
      * multiple (see docs/FIRMWARE.md). */
-    rate = hz;
-    float div = (float)clock_get_hz(clk_sys) / (float)(hz * 64u);
+    if (!hz) return;
+    for (up = 1; hz * (uint32_t)up < TLV_MIN_FS; up++) {}
+    rate = hz * (uint32_t)up;
+    float div = (float)clock_get_hz(clk_sys) / (float)(rate * 64u);
     pio_sm_set_clkdiv(AUDIO_PIO, sm, div);
+    if (codec_ok) codec_set_rate(rate);
 }
 
 int16_t *audio_buffer_get(void)
@@ -108,10 +133,20 @@ int16_t *audio_buffer_get(void)
     return count < AUDIO_NUM_BUFS ? bufs[head] : NULL;
 }
 
+int audio_buffer_frames(void) { return AUDIO_BUF_FRAMES / up; }
+
 void audio_buffer_put(int16_t *buf, int frames)
 {
     (void)buf;
     if (frames <= 0) return;
+    if (up > 1) {                       /* repeat each frame, back to front */
+        uint32_t *w = (uint32_t *)bufs[head];
+        for (int i = frames - 1; i >= 0; i--) {
+            uint32_t f = w[i];
+            for (int k = 0; k < up; k++) w[i * up + k] = f;
+        }
+        frames *= up;
+    }
     lens[head] = frames;
     head = (head + 1) % AUDIO_NUM_BUFS;
     critical_section_enter_blocking(&cs);
@@ -127,7 +162,7 @@ int audio_queued_frames(void)
     if (playing_real)
         n -= lens[tail] - tail_off - (int)dma_channel_hw_addr(dma_ch)->transfer_count;
     critical_section_exit(&cs);
-    return n < 0 ? 0 : n;
+    return n < 0 ? 0 : n / up;          /* in source frames */
 }
 
 void audio_flush(void)

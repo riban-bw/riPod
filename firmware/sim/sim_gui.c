@@ -3,7 +3,7 @@
  *
  *   ipodsim-gui [-s scale] [-m] <card_dir|image> [shot_dir]
  *
- *   -s scale   integer window scale (default 2 for the TFT, 4 for the mono LCD)
+ *   -s scale   integer window scale (default 2)
  *   -m         mute: no audio device is opened
  *
  * The virtual clock follows wall-clock time. Keys map to click-wheel
@@ -201,7 +201,7 @@ static void handle(const SDL_Event *e, const char *shot_dir)
 
 int main(int argc, char **argv)
 {
-    int scale = LCD_W < 200 ? 4 : 2, opt;
+    int scale = 2, opt;
     bool mute = false;
     while ((opt = getopt(argc, argv, "s:mh")) != -1) {
         if (opt == 's') scale = atoi(optarg) > 0 ? atoi(optarg) : 1;

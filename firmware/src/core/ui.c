@@ -10,22 +10,6 @@
 #include "settings.h"
 
 /* ---- palette ---- */
-#if LCD_GRAY   /* 4-level panel: solid fills, no gradients (classic 4G look) */
-#define C_BG        RGB(255, 255, 255)
-#define C_TEXT      RGB(0, 0, 0)
-#define C_DIM       RGB(90, 90, 90)
-#define C_SEL_TOP   RGB(0, 0, 0)
-#define C_SEL_BOT   RGB(0, 0, 0)
-#define C_SEL_TEXT  RGB(255, 255, 255)
-#define C_BAR_TOP   RGB(255, 255, 255)
-#define C_BAR_BOT   RGB(255, 255, 255)
-#define C_BAR_LINE  RGB(0, 0, 0)
-#define C_PROG_TOP  RGB(90, 90, 90)
-#define C_PROG_BOT  RGB(90, 90, 90)
-#define C_TRACK     RGB(255, 255, 255)
-#define C_BATT      RGB(90, 90, 90)
-#define C_BATT_LOW  RGB(0, 0, 0)
-#else
 #define C_BG        RGB(255, 255, 255)
 #define C_TEXT      RGB(16, 16, 16)
 #define C_DIM       RGB(110, 110, 115)
@@ -40,7 +24,6 @@
 #define C_TRACK     RGB(225, 228, 233)
 #define C_BATT      RGB(60, 180, 70)
 #define C_BATT_LOW  RGB(220, 50, 40)
-#endif
 
 /* ---- views ---- */
 enum { K_MAIN, K_MUSIC, K_ARTISTS, K_ARTIST_ALBUMS, K_ALBUMS, K_GENRES, K_TRACKS,
@@ -185,7 +168,7 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
             if (s) snprintf(right, rn, "%d sec", s); else snprintf(right, rn, "Always On");
             break;
         }
-        case 3: snprintf(text, tn, LCD_GRAY ? "Contrast" : "Brightness");
+        case 3: snprintf(text, tn, "Brightness");
                 snprintf(right, rn, "%d%%", settings.brightness); break;
         case 4: snprintf(text, tn, "Clicker"); snprintf(right, rn, "%s", onoff(settings.clicker)); break;
         case 5: snprintf(text, tn, "Rescan Library"); break;
@@ -259,7 +242,7 @@ static void draw_battery(int x, int y, int h)
     gfx_fill(x + w, y + h / 3, 2, h - 2 * (h / 3), C_TEXT);
     int pct = battery_pct(hal_battery_mv());
     int fw = (w - 4) * pct / 100;
-    gfx_gradient(x + 2, y + 2, fw, h - 4, pct < 15 ? C_BATT_LOW : LCD_GRAY ? C_BATT : RGB(140, 220, 130),
+    gfx_gradient(x + 2, y + 2, fw, h - 4, pct < 15 ? C_BATT_LOW : RGB(140, 220, 130),
                  pct < 15 ? C_BATT_LOW : C_BATT);
     if (hal_charging()) {                      /* small lightning mark */
         int cx = x + w / 2, cy = y + h / 2;
@@ -324,7 +307,7 @@ static void draw_list(view_t *v)
     if (v->sel < v->top) v->top = v->sel;
     if (v->sel >= v->top + UI_ROWS) v->top = v->sel - UI_ROWS + 1;
     bool bar = v->count > UI_ROWS;
-    int sbw = bar ? (LCD_GRAY ? 4 : 7) : 0;
+    int sbw = bar ? 7 : 0;
     int right_edge = LCD_W - UI_MARGIN - sbw;
     for (int r = 0; r < UI_ROWS && v->top + r < v->count; r++) {
         int i = v->top + r;
@@ -388,12 +371,12 @@ static void draw_now_playing(void)
     }
     char b[32], b2[32];
     int x = UI_MARGIN, w = LCD_W - 2 * UI_MARGIN;
-    int y = UI_TITLE_H + (LCD_GRAY ? 1 : 6);
+    int y = UI_TITLE_H + 6;
     snprintf(b, sizeof b, "%lu of %lu", (unsigned long)pi.qpos + 1, (unsigned long)pi.qlen);
     gfx_text(&FONT_SMALL, x, y, b, C_DIM, w);
     if (pi.shuffle) gfx_text_right(&FONT_SMALL, LCD_W - UI_MARGIN, y, "Shuffle", C_DIM);
-    int bh = LCD_GRAY ? 7 : 11;
-    int by = LCD_H - FONT_SMALL.height - bh - (LCD_GRAY ? 3 : 14);
+    int bh = 11;
+    int by = LCD_H - FONT_SMALL.height - bh - 14;
 
     /* Title / artist / album block centred between the counter and bar. */
     int top_y = y + FONT_SMALL.height;
@@ -498,7 +481,7 @@ static void select_item(view_t *v, int i)
         case 2: settings.backlight = (settings.backlight + 1) % SETTINGS_BACKLIGHT_N; break;
         case 3:
             settings.brightness = settings.brightness >= 100 ? 20 : settings.brightness + 20;
-            if (LCD_GRAY) lcd_contrast(settings.brightness); else lcd_backlight(settings.brightness);
+            lcd_backlight(settings.brightness);
             break;
         case 4: settings.clicker ^= 1; break;
         case 5: ui_scan_library(); return;
@@ -621,17 +604,17 @@ static void scan_progress(const char *phase, const char *detail, uint32_t done, 
     scan_last = t;
     draw_titlebar("Updating Library");
     gfx_fill(0, UI_TITLE_H, LCD_W, LCD_H - UI_TITLE_H, C_BG);
-    int y = UI_TITLE_H + (LCD_GRAY ? 8 : 30);
+    int y = UI_TITLE_H + 30;
     gfx_text_center(&FONT_MENU, 0, y, LCD_W, phase, C_TEXT);
     y += FONT_MENU.height + 6;
     char b[48];
     if (total) {
-        draw_progress(UI_MARGIN * 2, y, LCD_W - 4 * UI_MARGIN, LCD_GRAY ? 7 : 11, done, total, false);
+        draw_progress(UI_MARGIN * 2, y, LCD_W - 4 * UI_MARGIN, 11, done, total, false);
         snprintf(b, sizeof b, "%lu%%", (unsigned long)((uint64_t)done * 100 / total));
     } else {
         snprintf(b, sizeof b, "%lu songs found", (unsigned long)done);
     }
-    y += LCD_GRAY ? 10 : 18;
+    y += 18;
     gfx_text_center(&FONT_SMALL, 0, y, LCD_W, b, C_DIM);
     y += FONT_SMALL.height + 2;
     gfx_text_center(&FONT_SMALL, UI_MARGIN, y, LCD_W - 2 * UI_MARGIN, detail, C_DIM);
