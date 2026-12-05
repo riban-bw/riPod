@@ -6,7 +6,7 @@ PCB:
 
 * a **Pimoroni Pico LiPo 2 XL W** (RP2350B, Bluetooth, USB-C, LiPo
   charging), the only microcontroller board;
-* a new **405080 LiPo** battery on the metal back;
+* a new **801860 LiPo** battery on the metal back, beside the boards;
 * a **TLV320DAC3100** DAC/headphone-amp breakout, a **microSD** breakout and
   a new **2.0" ST7789V IPS** panel;
 * **FPC adapter boards** that break out the flex cables (display, click
@@ -29,7 +29,7 @@ parts list is in **[BOM.md](BOM.md)**.
 | Area | Choice | Why |
 |---|---|---|
 | Controller | **Pimoroni Pico LiPo 2 XL W** (PIM776): RP2350B, 16 MB flash, 8 MB PSRAM, RM2 radio (CYW43439), USB-C, MCP73831 charger, battery protection, 3V3 LDO (600 mA). 77 × 21 mm. | One board covers the MCU, USB, charging, battery protection and Bluetooth. The RP2350's PIO decodes the click wheel and generates I2S with no CPU load. It has two cores (UI and audio) and enough RAM for a framebuffer and an Ogg Vorbis decoder. |
-| Battery | **405080 LiPo**, 3.7 V, about 2000 mAh, protected, leads soldered to the board. Charged at ≈500 mA (one resistor changed), monitored by a **MAX17048 fuel gauge** and the charger's STAT pin | 4.0 × 50 × 80 mm. It lies flat on the metal back shell under the boards, within the 14 mm height budget (§8.1). It has more than twice the capacity of the original cell. |
+| Battery | **801860 LiPo**, 3.7 V, about 1000 mAh, protected. Charged at ≈500 mA (one resistor changed), monitored by a **MAX17048 fuel gauge** and the charger's STAT pin | 8.0 × 18 × 60 mm. It lies on the metal back shell beside the Pico board, not under it, so the boards get the full 14 mm height and keep their connectors (§8.1). A thin 405080 (≈2000 mAh) under the boards is the alternative for twice the battery life (§8.1, layout B). |
 | Storage | microSD (SDXC 64 GB) in SPI mode, FAT32 or **exFAT**, on a 3.3 V breakout | FatFs reads both. SPI at 25 MHz gives about 2.5 MB/s, roughly 60× the data rate of a 320 kbps Vorbis stream. |
 | Display | **2.0" 320×240 ST7789V IPS TFT**, bare panel on an FPC adapter | The original LCD is not used. The 2.0" 4:3 TFT is 40.6 × 30.5 mm active, and the 4G's 2.0" window is about 39.7 × 31.8 mm, so it is close to a drop-in. |
 | Audio | **TLV320DAC3100** (Adafruit 6309 breakout): I2S DAC with a headphone driver | One breakout replaces the earlier DAC + amp pair. Its PLL runs from the I2S bit clock, so no MCLK is needed. It is set up over I2C. Volume is digital, 32 steps of 1.5 dB. |
@@ -42,7 +42,7 @@ parts list is in **[BOM.md](BOM.md)**.
 ```mermaid
 flowchart LR
   USB[USB-C on the board] --> CHG[MCP73831 charger<br/>+ protection<br/>on the board]
-  BAT[(405080 LiPo<br/>3.7 V ~2000 mAh)] <--> CHG
+  BAT[(801860 LiPo<br/>3.7 V ~1000 mAh)] <--> CHG
   BAT --> GAUGE[MAX17048<br/>fuel gauge]
   GAUGE -- I2C1 --> MCU
   CHG -- STAT --> MCU
@@ -68,12 +68,12 @@ flowchart LR
 
 | Part | Reused? | Notes |
 |---|---|---|
-| Front and back shells, screws | **Yes** | The battery sits on the back shell; the boards sit above it (§8). |
+| Front and back shells, screws | **Yes** | The battery and the boards sit side by side on the back shell (§8). |
 | Click wheel and its flex | **Yes** | Its flex plugs into an FPC adapter (§5.5). |
 | Hold switch + headphone jack flex | **Yes** | These are passive contacts. The flex plugs into an FPC adapter (§5.9). |
 | Piezo clicker | Optional | It sits on the old logic board. Transplant it or use a new 12 mm piezo. |
 | LCD | **No** | Replaced by the 2.0" ST7789V TFT behind the original window. |
-| Battery | **No** | Replaced by the 405080 LiPo. |
+| Battery | **No** | Replaced by the 801860 LiPo. |
 | Logic board, hard drive, dock connector | **No** | Replaced by the Pico LiPo 2 XL W, microSD and the board's USB-C. |
 
 ## 4. Pin map (Pico LiPo 2 XL W)
@@ -148,7 +148,7 @@ All of the power path is on the Pico LiPo 2 XL W:
 
 | Block | On the board | Notes |
 |---|---|---|
-| Charger | MCP73831. **Modified:** R18 (on PROG) changed from 4.7 kΩ (≈215 mA) to **2.0 kΩ (≈500 mA)**, the chip's maximum | Charges whenever USB is plugged in, awake or asleep. A 2000 mAh cell takes about 5 h from empty instead of 10. The chip slows the charge when it gets hot, so expect a little less in a closed case. Use a USB-C charger: a computer's USB 2.0 port is only specified for 500 mA in total. |
+| Charger | MCP73831. **Modified:** R18 (on PROG) changed from 4.7 kΩ (≈215 mA) to **2.0 kΩ (≈500 mA)**, the chip's maximum | Charges whenever USB is plugged in, awake or asleep. A 1000 mAh cell takes about 2½ h from empty instead of 5 (a 2000 mAh cell about 5 h instead of 10). The chip slows the charge when it gets hot, so expect a little less in a closed case. Use a USB-C charger: a computer's USB 2.0 port is only specified for 500 mA in total. |
 | Protection | XB6096I2S | Over-discharge, over-charge and over-current. Up to 800 mA load (more with the "+1A Mode" trace, which this build doesn't need). |
 | Master switch | POWER button → 74LVC1G74 toggle latch → battery FETs | On by default when the battery is connected. It is only reachable with the case open, so use it as a storage/shipping switch and leave it on. |
 | 3V3 | AP7366 LDO, 600 mA | Always on while the latch is on. |
@@ -180,8 +180,8 @@ algorithm, without a sense resistor or calibration. The firmware shows it
 as the battery icon and as "Battery 87% 3.92 V" in About.
 
 * Power the chip from the cell: the breakout's battery **+** and **−**
-  pads go to the battery leads at the Pico board's battery pads. Remove
-  its JST sockets to save height (§8.1).
+  pads go to the battery leads at the Pico board's battery pads. Its JST
+  sockets can stay, except in layout B (§8.1).
 * Its I2C pull-up supply (VIN) goes to **3V3** (always on), SDA → GP34,
   SCL → GP35. It has its own bus (I2C1, owned by core 0) because the DAC's
   I2C0 pull-ups lose power during sleep, and the MAX17048 stops tracking
@@ -410,10 +410,34 @@ remote-connector contacts). Use the multimeter only:
 
 ## 8. Mechanical layout and assembly
 
-### 8.1 Height budget
+### 8.1 Height and layout
 
 The usable height inside the case is **14 mm**, from the inside of the
 metal back shell to the parts in the front shell (TFT, click wheel).
+
+**Layout A (default): 801860 beside the boards.** The battery
+(8.0 × 18 × 60 mm, about 1000 mAh) lies on the back shell alongside the
+Pico board instead of under it, so nothing is stacked:
+
+| Column | Height |
+|---|---|
+| Battery: Kapton 0.1 + foam tape 0.5 + 801860 8.0 mm | ≈8.6 mm (pouch cells swell with age; 5 mm spare) |
+| Boards: Kapton 0.1 + foam tape 0.5 + Pico LiPo 2 XL W 9.9 mm | ≈10.5 mm (the tallest board) |
+
+Every board fits as supplied, so no connectors need removing. Removing the
+TLV320's unused 3.5 mm jack and speaker JST socket is still worthwhile:
+it makes the board lighter and easier to fix flat.
+
+**Width is the limit in this layout.** Across the case, the Pico board
+(21 mm) and the battery (18 mm) take about 39 mm. The A1059 is about 61 mm
+wide outside, so roughly 15–18 mm is left for the other boards.
+**⚠ verify** the inside width of your case, and the battery's length:
+the protection board usually adds 3–5 mm to the 60 mm. Lay the parts out
+on a cardboard template of the back shell before fixing anything.
+
+**Layout B (alternative): 405080 under the boards.** A 4.0 × 50 × 80 mm
+cell (about 2000 mAh) under the boards doubles the battery life, but the
+boards then have only about 9.2 mm:
 
 | Layer | Height |
 |---|---|
@@ -424,10 +448,10 @@ metal back shell to the parts in the front shell (TFT, click wheel).
 | **Battery layer** | **≈4.8 mm** |
 | **Left for the boards, including their tape** | **≈9.2 mm** |
 
-**The boards don't fit as supplied.** The Pico LiPo 2 XL W is 9.9 mm tall
-including its connectors, and the TLV320 breakout is 7.1 mm tall
-including its 3.5 mm jack. The tallest parts are connectors this build
-doesn't need:
+In layout B the boards don't fit as supplied. The Pico LiPo 2 XL W is
+9.9 mm tall including its connectors, and the TLV320 breakout is 7.1 mm
+tall including its 3.5 mm jack. Remove the connectors this build doesn't
+need:
 
 * **Pico LiPo 2 XL W:** remove the **JST-PH battery socket** (hot air,
   or plenty of flux and a wide tip) and solder the battery leads straight
@@ -439,6 +463,7 @@ doesn't need:
 * **TLV320 breakout:** remove the **3.5 mm jack** and the **speaker JST
   socket**. Neither is used, because the headphones connect through the
   HPL/HPR pads.
+* **Fuel gauge:** remove its JST sockets.
 * **microSD breakout, FPC adapters, interface board:** low already (about
   3–4 mm with the socket). Keep wires flat and don't fit header pins
   anywhere.
@@ -447,38 +472,49 @@ If the Pico board still doesn't fit, use a **305080** LiPo (3.0 mm,
 roughly 1200–1500 mAh) instead. That gains 1 mm at the cost of about a
 third of the battery life.
 
-### 8.2 Stack
+In both layouts, keep the interface board low: lay TO-92 parts over on
+bent legs and solder SOT-23 adapter boards flat to the perfboard, without
+pin headers.
 
-The stack, from the back of the case to the front:
+### 8.2 Placement
 
-1. **Metal back shell**, lined with Kapton tape.
-2. **405080 LiPo** (4.0 × 50 × 80 mm), long side along the case, held with
-   thin double-sided foam tape (not a hard adhesive, so the cell can be
-   removed and has room to swell). Route its lead toward the top of the
-   case.
-3. **Insulating sheet** (0.1–0.2 mm Kapton or fish paper) over the
-   battery.
-4. **Boards**, laid flat side by side and fixed with foam tape:
-   * the **Pico LiPo 2 XL W** along the length of the case with its
-     **USB-C at the bottom edge**, lined up with the old 30-pin dock
-     opening. Its battery pads (JST socket removed) then face the top.
-   * the **TLV320 breakout** near the top edge, close to the headphone
-     jack;
+**Layout A**, from the back of the case to the front:
+
+1. **Metal back shell**, lined with Kapton tape. The Pico board now sits
+   directly on it, so cover the whole area under the boards.
+2. Across the case, side by side, each fixed with thin double-sided foam
+   tape (not a hard adhesive, so the cell can be removed and has room to
+   swell):
+   * the **Pico LiPo 2 XL W** in the middle, along the length of the case,
+     with its **USB-C at the bottom edge**, lined up with the old 30-pin
+     dock opening. Its battery socket then faces the top.
+   * the **801860 LiPo** along one side of it, at the bottom end. Route
+     its lead up along the board to the battery socket or pads.
+   * the **TLV320 breakout** (33.7 × 25.4 mm) at the top, close to the
+     headphone jack, in the space beyond the end of the battery.
    * the **microSD breakout**, the **fuel gauge** and the **interface
-     board** in the remaining space;
+     board** along the other side of the Pico board;
    * the three **FPC adapter boards** next to where each flex arrives:
      the wheel's and the display's from the front shell, the hold/jack
      flex at the top.
-5. **Front shell**: TFT behind the window in its frame, click wheel.
+3. **Front shell**: TFT behind the window in its frame, click wheel.
+
+**Layout B** stacks instead: back shell with Kapton, the **405080**
+(long side along the case, lead toward the top) on foam tape, an
+**insulating sheet** (0.1–0.2 mm Kapton or fish paper) over it, then the
+boards laid flat on top in the same positions as layout A, then the front
+shell.
 
 ### 8.3 Notes
 
 * USB-C: a small 3D-printed insert in the dock opening holds the board's
   USB-C socket flush with the case.
 * Check the **battery polarity** against the + and − marks next to the
-  board's battery pads before soldering. Many 405080 cells are sold with
-  their red and black leads in the opposite JST position to Pimoroni's,
-  so go by the board markings, not the plug.
+  board's battery socket or pads before connecting. Many LiPo cells are
+  sold with their red and black leads in the opposite JST position to
+  Pimoroni's, so go by the board markings, not the plug. If the plug is
+  reversed, swap its two crimp pins (lift each latch with a needle) or cut
+  it off and solder the leads to the pads.
 * Keep the battery lead and the flexes away from sharp shell edges. Keep
   the headphone wiring short and away from the SD and backlight wires.
 * Don't place anything where it can press the board's POWER button when
@@ -509,8 +545,15 @@ from USB-C and the battery.
 | Bluetooth streaming, screen off | add ≈20–40 mA for the radio |
 | Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, fuel gauge ≈3–25 µA, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
 
-With a 2000 mAh cell that is roughly **30 h** of playback with the screen
-off, and months of standby.
+| Use | 801860, ≈1000 mAh (layout A) | 405080, ≈2000 mAh (layout B) |
+|---|---|---|
+| Playing, screen off | ≈15 h | ≈30 h |
+| Playing, backlight 60 % | ≈8 h | ≈16 h |
+| Bluetooth streaming, screen off | ≈10 h | ≈20 h |
+| Sleep | ≈2–4 months | months |
+
+These assume about 90 % of the rated capacity is usable. Standby depends
+mostly on the click wheel's idle current, which is still to be measured.
 
 ## 11. Open risks
 
@@ -520,5 +563,6 @@ off, and months of standby.
 | The wheel (8-pin) or hold/jack (12-pin) flex is too thick or too thin for the adapter's ZIF socket (most take 0.3 mm), or its contacts are on the wrong side | Buy adapters with the matching top- or bottom-contact socket. Or transplant the matching connector from the old logic board onto a 0.5 mm adapter. |
 | TLV320 register setup (written from the datasheet and Adafruit's drivers) needs adjusting | All of it is in `codec_tlv320.c`. Read registers back over I2C while debugging. |
 | TFT doesn't sit flush behind the window | Laser-cut or 3D-printed spacer. Choose a panel with a thin FPC exit. |
-| The stack is too tall for the 14 mm inside the case | Remove the unused connectors (§8.1). If it is still too tall, use a 305080 battery. |
+| Layout A: the battery and boards are too wide for the case | Measure first (§8.1). Move boards to the space beyond the end of the battery, or use layout B. |
+| Layout B: the stack is too tall for the 14 mm inside the case | Remove the unused connectors (§8.1). If it is still too tall, use a 305080 battery. |
 | exFAT and Microsoft licensing | FatFs's exFAT is fine for personal use. For distribution, consider FAT32-only (format the 64 GB card FAT32 with a tool, or `mkimage ... fat32`). |

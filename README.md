@@ -3,8 +3,8 @@
 A replacement brain for a 2004 iPod Click Wheel (4th gen, A1059), built
 from off-the-shelf modules. A **Pimoroni Pico LiPo 2 XL W** (RP2350B)
 provides the processor, USB-C, LiPo charging and Bluetooth, and drives the
-original click wheel. A new 405080 LiPo sits on the metal back with the
-boards above it. Music lives on a 64 GB microSD card (exFAT or FAT32)
+original click wheel. A new 801860 LiPo sits on the metal back beside
+the boards. Music lives on a 64 GB microSD card (exFAT or FAT32)
 instead of the hard drive. Ogg Vorbis (and WAV) plays through a
 TLV320DAC3100 DAC/headphone amp to the original jack, or to Bluetooth
 headphones. A new 2.0" IPS TFT sits behind the original window. The flex

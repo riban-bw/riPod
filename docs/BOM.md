@@ -1,6 +1,6 @@
-# ribanPod bill of materials
+# riPod bill of materials
 
-Everything needed to build one ribanPod into an iPod Click Wheel (4th
+Everything needed to build one riPod into an iPod Click Wheel (4th
 generation, A1059) case. References (Q1, R_BL…) match the circuit in
 [HARDWARE.md](HARDWARE.md) §5.3. Part numbers are examples. Equivalents
 are fine where the notes allow it.
@@ -9,13 +9,13 @@ are fine where the notes allow it.
 
 | # | Part | Qty | Example | Notes |
 |---|---|---|---|---|
-| 1 | **Pimoroni Pico LiPo 2 XL W** | 1 | Pimoroni PIM776 | RP2350B, RM2 Bluetooth, 16 MB flash, 8 MB PSRAM, USB-C, MCP73831 charger, battery protection. 77 × 21 mm. Fit no headers. Cut the power-LED trace (HARDWARE.md §5.1). Remove the JST socket to fit the 14 mm height (§8.1). |
-| 2 | **LiPo battery, 405080** | 1 | 3.7 V, ≈2000 mAh, 4.0 × 50 × 80 mm | Must have a protection circuit. Its leads are soldered to the board (cut the plug off). Check the polarity against the board's markings (HARDWARE.md §8.3). If the stack is too tall: 305080 (3.0 mm). |
-| 3 | **TLV320DAC3100 I2S DAC + headphone amp breakout** | 1 | Adafruit 6309 | 33.7 × 25.4 mm. Uses HPL/HPR pads, I2C, I2S and RST. Remove its unused 3.5 mm jack and speaker JST socket to save height. |
+| 1 | **Pimoroni Pico LiPo 2 XL W** | 1 | Pimoroni PIM776 | RP2350B, RM2 Bluetooth, 16 MB flash, 8 MB PSRAM, USB-C, MCP73831 charger, battery protection. 77 × 21 mm. Fit no headers. Cut the power-LED trace (HARDWARE.md §5.1). Keep the JST socket (remove it only for the stacked layout B, HARDWARE.md §8.1). |
+| 2 | **LiPo battery, 801860** | 1 | 3.7 V, ≈1000 mAh, 8.0 × 18 × 60 mm | Must have a protection circuit. Sits beside the Pico board (HARDWARE.md §8.1, layout A). Plugs into the board's JST-PH socket, or solder its leads to the pads. Check the polarity against the board's markings (HARDWARE.md §8.3). For twice the battery life: 405080 (≈2000 mAh, 4.0 × 50 × 80 mm) under the boards, layout B. |
+| 3 | **TLV320DAC3100 I2S DAC + headphone amp breakout** | 1 | Adafruit 6309 | 33.7 × 25.4 mm. Uses HPL/HPR pads, I2C, I2S and RST. Remove its unused 3.5 mm jack and speaker JST socket (needed for height only in layout B). |
 | 4 | **2.0" 240×320 ST7789V IPS TFT, bare panel** | 1 | Any 2.0" ST7789V panel with a plug-in SPI FPC tail | 4:3, 40.6 × 30.5 mm active area. Get the FPC pinout from the seller. |
 | 5 | **microSD breakout, 3.3 V-only** | 1 | Adafruit 4682 | No regulator or level shifter. Add pull-ups if it has none (row 21). |
 | 6 | **microSDXC card, 64 GB** | 1 | Any A1 / U1 or better | Formatted exFAT (as shipped) or FAT32. |
-| 7 | **MAX17048 fuel-gauge breakout** | 1 | Adafruit 5580 | Battery state of charge on I2C1. Remove its JST sockets for height. Optional, but the battery icon is only a voltage guess without it. |
+| 7 | **MAX17048 fuel-gauge breakout** | 1 | Adafruit 5580 | Battery state of charge on I2C1. Remove its JST sockets only in layout B. Optional, but the battery icon is only a voltage guess without it. |
 
 ## FPC adapter boards
 
@@ -44,9 +44,9 @@ adapters.
 
 | # | Ref | Part | Qty | Example | Notes |
 |---|---|---|---|---|---|
-| 12 | Q1 | P-MOSFET, logic level, SOT-23 | 1 | Diodes DMG2305UX-7 | Peripheral power switch on 3V3. Vgs(th) under 1.5 V. |
-| 13 | Q2 | N-MOSFET, logic level, SOT-23 | 1 | Diodes DMG2302U-7 | Backlight low-side switch. |
-| 14 | Q3 | NPN transistor, SOT-23 | 1 | MMBT3904 | Piezo driver. Skip it if you don't want the clicker. |
+| 12 | Q1 | P-MOSFET, logic level, SOT-23 | 1 | Diodes DMG2305UX-7 | Peripheral power switch on 3V3. Vgs(th) under 1.5 V. Alternative: Vishay Si2301 (marking A1SHB). |
+| 13 | Q2 | N-MOSFET, logic level, SOT-23 | 1 | Diodes DMG2302U-7 | Backlight low-side switch. Alternative: Vishay Si2302 (marking A2SHB) or Si2300. |
+| 14 | Q3 | NPN transistor, SOT-23 | 1 | MMBT3904 | Piezo driver. Skip it if you don't want the clicker. Alternative: BC548 (TO-92, pins C-B-E with the flat face toward you, not the same as the MMBT3904). |
 | 15 | — | Piezo disc, 12 mm | 1 | Any 12 mm piezo transducer | Or transplant the original from the old logic board. Optional. |
 | 16 | — | Resistor 47 kΩ | 2 | 0805 or 1/8 W | Wheel CLK and DATA pull-ups. |
 | 17 | — | Resistor 100 kΩ | 2 | | Q1 gate pull-up and Q2 gate pull-down. |
@@ -89,4 +89,4 @@ Not reused: the original logic board, hard drive, LCD and battery.
 Fine-tip soldering iron, flux, solder wick, multimeter, a USB-C cable,
 calipers, a cheap 8-channel 24 MHz logic analyser (sigrok/PulseView) for
 the click-wheel capture, iPod opening tools, and a hot-air station (or a
-wide tip and plenty of flux) to remove the connectors in HARDWARE.md §8.1.
+wide tip and plenty of flux) to remove the connectors in HARDWARE.md §8.1 (layout B only).
