@@ -87,6 +87,20 @@ void       bt_now_playing(uint32_t track_seq, const char *title,
                           uint32_t track_no, uint32_t tracks, uint32_t len_ms);
 void       bt_play_status(int pstate, uint32_t pos_ms); /* pstate_t        */
 
+/* ---- Wi-Fi (Settings > Wi-Fi Sync) ----------------------------------------
+ * The same radio as Bluetooth. wifi_start() joins a network; once it has
+ * an address, wifi_task() serves websync.h on port 80 and answers to
+ * WIFI_HOSTNAME.local. Implemented by src/target/wifi_sync.c (lwIP) and
+ * the simulator. UI context only.                                         */
+typedef enum { WIFI_OFF, WIFI_JOINING, WIFI_READY, WIFI_NO_NET,
+               WIFI_BAD_PASS, WIFI_FAILED } wifi_state_t;
+bool         wifi_available(void);
+void         wifi_start(const char *ssid, const char *pass);  /* "" = open */
+void         wifi_stop(void);                  /* closes every connection */
+wifi_state_t wifi_state(void);
+void         wifi_address(char *buf, int n);   /* "192.168.1.23", or ""   */
+void         wifi_task(void);                  /* network <-> websync     */
+
 /* ---- USB disk mode (target only; the simulator reports no host) ---- */
 bool usb_host_connected(void);          /* enumerated by a computer           */
 void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */

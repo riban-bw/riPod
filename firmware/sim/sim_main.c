@@ -18,6 +18,11 @@
  *   bt_button <btn>           headset button: play pause stop next prev
  *                             ffwd rewind volup voldown
  *   bt_volume <0..127>        volume changed on the headset
+ *   get <path> <status>       Wi-Fi Sync: browser GET, fail unless <status>
+ *   upload <file> <path> <status>
+ *                             Wi-Fi Sync: PUT <file> (relative to the card)
+ *                             to /upload/<path>; %XX escapes in both
+ *   songs <n>                 fail unless the library has <n> songs
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +31,9 @@
 #include "../src/core/app.h"
 #include "../src/core/hal.h"
 #include "../src/core/input.h"
+#include "../src/core/library.h"
 #include "../src/core/player.h"
+#include "../src/core/websync.h"
 #include "sim.h"
 
 #define TICK 5
@@ -60,6 +67,64 @@ static void delay_shot(uint32_t ms)
     sim_screenshot(path);
 }
 
+static void url_decode(const char *s, char *out, size_t n)
+{
+    size_t o = 0;
+    for (; *s && o + 1 < n; s++) {
+        unsigned v;
+        if (*s == '%' && sscanf(s + 1, "%2x", &v) == 1) { out[o++] = (char)v; s += 2; }
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
+/* Plays the browser for Wi-Fi Sync: sends one request through websync, in
+ * TCP-sized pieces with the app running in between, and returns the
+ * reply's status (-1 if the server isn't up). */
+static int http(const char *method, const char *target, const char *local)
+{
+    if (wifi_state() != WIFI_READY) return -1;
+    ws_conn *c = ws_open();
+    if (!c) return -1;
+    FILE *f = NULL;
+    long size = 0;
+    if (local) {
+        char rel[256], path[512];
+        url_decode(local, rel, sizeof rel);
+        snprintf(path, sizeof path, "%s/%s", sim_root, rel);
+        if (!(f = fopen(path, "rb"))) { perror(path); ws_close(c); return -1; }
+        fseek(f, 0, SEEK_END);
+        size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+    }
+    char req[700];
+    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: ripod.local\r\n"
+                     "User-Agent: sim\r\nContent-Length: %ld\r\n\r\n", method, target, size);
+    ws_input(c, req, n);
+    char buf[1460];
+    size_t got;
+    while (f && (got = fread(buf, 1, sizeof buf, f)) > 0) {
+        ws_input(c, buf, (int)got);
+        run(TICK);
+    }
+    if (f) fclose(f);
+    char resp[64] = "";
+    size_t rlen = 0;
+    const uint8_t *d;
+    while ((n = ws_output(c, &d)) > 0) {
+        size_t k = rlen + (size_t)n < sizeof resp - 1 ? (size_t)n : sizeof resp - 1 - rlen;
+        memcpy(resp + rlen, d, k);
+        rlen += k;
+        ws_sent(c, n);
+    }
+    resp[rlen] = 0;
+    bool done = ws_finished(c);
+    ws_close(c);
+    int status = 0;
+    if (!done || sscanf(resp, "HTTP/1.1 %d", &status) != 1) return 0;
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -89,8 +154,8 @@ int main(int argc, char **argv)
     uint8_t pos = 0;
     int rc = 0;
     while (fgets(line, sizeof line, sf)) {
-        char cmd[32] = "", a1[64] = "", a2[64] = "";
-        if (line[0] == '#' || sscanf(line, "%31s %63s %63s", cmd, a1, a2) < 1) continue;
+        char cmd[32] = "", a1[160] = "", a2[160] = "", a3[16] = "";
+        if (line[0] == '#' || sscanf(line, "%31s %159s %159s %15s", cmd, a1, a2, a3) < 1) continue;
         uint32_t now = hal_millis();
         if (!strcmp(cmd, "wait")) {
             run((uint32_t)atoi(a1));
@@ -127,6 +192,26 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "bt_volume")) {
             sim_bt_volume(atoi(a1));
             run(50);
+        } else if (!strcmp(cmd, "get") || !strcmp(cmd, "upload")) {
+            bool up = !strcmp(cmd, "upload");
+            char target[200];
+            snprintf(target, sizeof target, "%s%s", up ? "/upload/" : "", up ? a2 : a1);
+            int want = atoi(up ? a3 : a2);
+            int got = http(up ? "PUT" : "GET", target, up ? a1 : NULL);
+            if (got != want) {
+                printf("FAIL: %s %s: %d, expected %d\n", cmd, target, got, want);
+                rc = 1;
+            } else {
+                printf("[sim] wifi: %s %s -> %d\n", up ? "PUT" : "GET", target, got);
+            }
+        } else if (!strcmp(cmd, "songs")) {
+            uint32_t n = lib_track_count();
+            if (n != (uint32_t)atoi(a1)) {
+                printf("FAIL: %u songs, expected %s\n", n, a1);
+                rc = 1;
+            } else {
+                printf("[sim] library: %u songs\n", n);
+            }
         } else if (!strcmp(cmd, "shot")) {
             snprintf(path, sizeof path, "%s/%s.ppm", out, a1);
             run(300);   /* let periodic redraws happen */

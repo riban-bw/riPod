@@ -1,0 +1,24 @@
+# Settings > Wi-Fi Sync: join the network in wifi.txt, take uploads from
+# a "browser", refuse unsafe names, then finish and rescan the library.
+songs 25
+scroll 2
+click select
+scroll 7
+shot wifi1_settings
+click select
+shot wifi2_joining
+wait 1200
+shot wifi3_ready
+get / 200
+get /nothing 404
+upload Music/Zed/Art/01%20Big%20Cover.ogg New%20Artist/First%20Album/01%20Upload.ogg 201
+upload Music/Many/Hits/01%20Hit%201.ogg Loose.ogg 201
+upload Music/Many/Hits/01%20Hit%201.ogg ../escape.ogg 400
+upload Music/Many/Hits/01%20Hit%201.ogg a/%2E%2E/b.ogg 400
+upload Music/Many/Hits/01%20Hit%201.ogg .hidden/x.ogg 400
+upload Music/Many/Hits/01%20Hit%201.ogg bad%3Aname.ogg 400
+shot wifi4_received
+click menu
+wait 500
+shot wifi5_back
+songs 27

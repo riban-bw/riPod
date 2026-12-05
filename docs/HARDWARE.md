@@ -564,6 +564,7 @@ from USB-C and the battery.
 | Playing, screen off (RP2350 both cores ≈30 mA, SD ≈10 mA avg, PCM5102A board ≈15–20 mA, TDA1308 + headphones ≈5–10 mA, LDO and board ≈1 mA) | ≈65–75 mA |
 | Playing, backlight 60 % | ≈110–130 mA |
 | Bluetooth streaming, screen off | add ≈20–40 mA for the radio |
+| Wi-Fi Sync (playback stopped, screen on) | ≈150–200 mA while transferring; it ends itself after 10 min idle |
 | Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
 
 | Use | 801860, ≈1000 mAh (layout A) | 405080, ≈2000 mAh (layout B) |
@@ -585,6 +586,7 @@ mostly on the click wheel's idle current, which is still to be measured.
 | The wheel (8-pin) or hold/jack (12-pin) flex is too thick or too thin for the adapter's ZIF socket (most take 0.3 mm), or its contacts are on the wrong side | Buy adapters with the matching top- or bottom-contact socket. Or transplant the matching connector from the old logic board onto a 0.5 mm adapter. |
 | The PCM5102A doesn't lock at low sample rates, or pops on rate changes | Raise `DAC_MIN_FS`, or lengthen the mute delays in `audio_set_rate()` (`audio_i2s.c`). |
 | The PCM5102A's 2.1 V rms output overdrives the TDA1308 at 3.3 V | Divider between the boards (§5.4); adjust it by ear. |
+| The A1059's stainless-steel back shell, and the display and wheel covering most of the front, cut Bluetooth and Wi-Fi range | Place the end of the Pico board with the RM2 module and its antenna away from the metal, toward the top or a plastic edge, and keep wires and the battery off the antenna. Test the range with the case closed before final assembly. |
 | TFT doesn't sit flush behind the window | Laser-cut or 3D-printed spacer. Choose a panel with a thin FPC exit. |
 | Layout A: the battery and boards are too wide for the case | Measure first (§8.1). Move boards to the space beyond the end of the battery, or use layout B. |
 | Layout B: the stack is too tall for the 14 mm inside the case | Remove the unused connectors (§8.1). If it is still too tall, use a 305080 battery. |

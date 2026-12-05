@@ -2,7 +2,7 @@
 # Then picotool's reboot request while in disk mode.
 scroll 2
 click select
-scroll 7
+scroll 8
 shot fw1_settings
 click select
 shot fw2_waiting

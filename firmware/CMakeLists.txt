@@ -35,7 +35,8 @@ set(TARGET_SRC
     src/target/ffsystem.c
     src/target/usb_msc.c
     src/target/usb_descriptors.c
-    src/target/bt_a2dp.c)
+    src/target/bt_a2dp.c
+    src/target/wifi_sync.c)
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c
@@ -49,7 +50,8 @@ pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.p
 pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
 
 target_include_directories(ripod PRIVATE
-    src/core src/target src/target/bt ${TREMOR} ${FATFS})   # bt/: btstack_config.h
+    src/core src/target src/target/bt src/target/net ${TREMOR} ${FATFS})
+    # bt/: btstack_config.h, net/: lwipopts.h
 
 # Core 0's 16 KB stack is set up in main.c (the linker script's 4 KB
 # scratch bank is too small), core 1's 48 KB stack in main.c too.
@@ -63,7 +65,8 @@ target_link_libraries(ripod
     hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc
     hardware_clocks hardware_powman
     tinyusb_device
-    pico_cyw43_arch_none            # Bluetooth only: background async context, no lwIP
+    pico_cyw43_arch_lwip_threadsafe_background  # Bluetooth + Wi-Fi (lwIP), background context
+    pico_lwip_mdns
     pico_btstack_classic pico_btstack_sbc_encoder pico_btstack_cyw43)
 
 pico_enable_stdio_uart(ripod 1)

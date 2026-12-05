@@ -1,6 +1,7 @@
 /* Top-level UI-context loop shared by the firmware and the simulator. */
 #include "app.h"
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "config.h"
 #include "gfx.h"
@@ -10,6 +11,8 @@
 #include "player.h"
 #include "settings.h"
 #include "ui.h"
+#include "vfs.h"
+#include "websync.h"
 
 static uint32_t last_input;
 static bool     backlight_on = true;
@@ -18,6 +21,9 @@ static bool     disk_mode, eject_latch;
 static bool     mounted;
 static bool     fw_wait;          /* Update Firmware: waiting for a computer */
 static uint32_t fw_wait_at;
+static bool     wifi_mode;        /* Wi-Fi Sync screen */
+static char     wifi_ssid[33];
+static uint32_t wifi_shown;       /* what the Wi-Fi Sync screen shows */
 static int      wired_vol = -1;   /* volume to restore when a headset with
                                      its own (absolute) volume goes away */
 
@@ -279,6 +285,130 @@ static void fw_wait_poll(uint32_t now)
     }
 }
 
+/* ---- Wi-Fi Sync ---------------------------------------------------------
+ * Like Disk Mode, playback stops and the library is closed while files
+ * arrive; leaving rescans the library if anything was added. */
+
+/* WIFI_FILE: network name on line 1, password on line 2 (any line
+ * endings; a missing line 2 means an open network). */
+static bool read_wifi_file(char *ssid, int sn, char *pass, int pn)
+{
+    char buf[160];
+    vfs_file *f = vfs_open(WIFI_FILE, VFS_READ);
+    if (!f) return false;
+    int n = vfs_read(f, buf, sizeof buf - 1);
+    vfs_close(f);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    char *l1 = buf, *l2 = "";
+    char *e = strpbrk(l1, "\r\n");
+    if (e) {
+        *e++ = 0;
+        while (*e == '\r' || *e == '\n') e++;
+        l2 = e;
+        if ((e = strpbrk(l2, "\r\n"))) *e = 0;
+    }
+    if (!l1[0] || strlen(l1) >= (size_t)sn || strlen(l2) >= (size_t)pn) return false;
+    strcpy(ssid, l1);
+    strcpy(pass, l2);
+    return true;
+}
+
+void app_wifi_sync(void)
+{
+    char pass[65];
+    app_save_resume();
+    player_shutdown();
+    ui_lib_close();
+    wifi_mode = true;
+    wifi_shown = 0xFFFFFFFFu;               /* draw at the next poll */
+    backlight(true);
+    if (!ws_begin() || !read_wifi_file(wifi_ssid, sizeof wifi_ssid, pass, sizeof pass)) {
+        wifi_ssid[0] = 0;
+        return;                             /* wifi_poll() explains */
+    }
+    wifi_start(wifi_ssid, pass);
+    memset(pass, 0, sizeof pass);
+}
+
+static void wifi_leave(void)
+{
+    ws_stats_t st;
+    ws_get_stats(&st);
+    wifi_stop();                            /* closes connections first */
+    ws_end();
+    wifi_mode = false;
+    input_reset();
+    last_input = hal_millis();
+    if (st.files) {                         /* new songs: index them */
+        settings.r_valid = 0;
+        ui_scan_library();
+    }
+    ui_lib_reopen();
+    restore();
+}
+
+static void wifi_poll(uint32_t now)
+{
+    wheel_raw_t r;
+    bool menu = false;
+    while (wheel_poll(&r))
+        if (r.buttons & BTN_MENU) menu = true;
+    if (wifi_ssid[0]) wifi_task();
+
+    ws_stats_t st;
+    ws_get_stats(&st);
+    wifi_state_t ws = wifi_ssid[0] ? wifi_state() : WIFI_OFF;
+    bool idle = ws == WIFI_READY && !st.receiving && now - st.last_activity_ms > WIFI_IDLE_MS;
+    if (menu || idle) { wifi_leave(); return; }
+
+    /* Redraw only when something shown has changed. */
+    uint32_t sig = (uint32_t)ws * 31u + (uint32_t)st.files * 7919u +
+                   (uint32_t)st.failed * 104729u + st.receiving;
+    for (const char *p = st.current; *p; p++) sig = sig * 33u + (uint8_t)*p;
+    if (sig == wifi_shown) return;
+    wifi_shown = sig;
+
+    char l1[48], l2[64], l3[96];
+    if (!wifi_ssid[0]) {
+        ui_message3("Wi-Fi Sync", "No wifi.txt on the card",
+                    "Line 1: network name. Line 2: password.", "Press MENU to go back");
+        return;
+    }
+    switch (ws) {
+    case WIFI_READY: {
+        char ip[20];
+        wifi_address(ip, sizeof ip);
+        snprintf(l1, sizeof l1, "http://%s.local", WIFI_HOSTNAME);
+        snprintf(l2, sizeof l2, "or http://%s", ip);
+        if (st.receiving)
+            snprintf(l3, sizeof l3, "Receiving %s", st.current);
+        else if (st.failed)
+            snprintf(l3, sizeof l3, "%d received, %d failed. MENU when done.",
+                     st.files, st.failed);
+        else if (st.files)
+            snprintf(l3, sizeof l3, "%d received. Press MENU when done.", st.files);
+        else
+            snprintf(l3, sizeof l3, "Open this in a browser. MENU when done.");
+        ui_message3("Wi-Fi Sync", l1, l2, l3);
+        break;
+    }
+    case WIFI_NO_NET:
+    case WIFI_BAD_PASS:
+    case WIFI_FAILED:
+        snprintf(l1, sizeof l1, "Can't join %s", wifi_ssid);
+        ui_message3("Wi-Fi Sync", l1,
+                    ws == WIFI_NO_NET ? "Network not found" :
+                    ws == WIFI_BAD_PASS ? "Wrong password (check wifi.txt)" : "Connection failed",
+                    "Press MENU to go back");
+        break;
+    default:
+        snprintf(l1, sizeof l1, "Joining %s", wifi_ssid);
+        ui_message3("Wi-Fi Sync", l1, "Press MENU to cancel", NULL);
+        break;
+    }
+}
+
 static void disk_mode_poll(void)
 {
     usb_task();
@@ -315,6 +445,11 @@ static void disk_mode_poll(void)
 void app_tick(void)
 {
     uint32_t now = hal_millis();
+    if (wifi_mode) {                    /* no Disk Mode meanwhile */
+        usb_task();
+        wifi_poll(now);
+        return;
+    }
     disk_mode_poll();
     if (fw_wait) { fw_wait_poll(now); return; }
     if (disk_mode || !mounted) {
@@ -360,7 +495,7 @@ void app_tick(void)
             continue;
         }
         ui_event(&e);
-        if (fw_wait) return;            /* Update Firmware took over the screen */
+        if (fw_wait || wifi_mode) return;   /* took over the screen */
     }
     if (sleeping) return;
 

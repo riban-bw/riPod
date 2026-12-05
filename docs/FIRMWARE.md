@@ -21,6 +21,7 @@ firmware/
 │   ├── codec.c               Ogg Vorbis (Tremor) and WAV decoding
 │   ├── player.c              queue, shuffle, repeat, seek, volume (core 1)
 │   ├── settings.c            persistent settings + resume point
+│   ├── websync.c             Wi-Fi Sync's HTTP server and upload page
 │   └── hal.h, vfs.h          the only interfaces to hardware
 ├── src/target/               Pico LiPo 2 XL W drivers
 │   ├── board.h               pin map
@@ -35,6 +36,7 @@ firmware/
 │   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
 │   ├── usb_reset.c           picotool's reset interface (reboot to bootloader)
 │   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
+│   ├── wifi_sync.c, net/     Wi-Fi join, lwIP TCP server, mDNS (lwipopts.h)
 │   └── hal_rp2350.c          peripheral power, deep sleep, battery, VBUS,
 │                             hold, piezo
 ├── sim/                      desktop simulator and tests
@@ -222,6 +224,66 @@ to Bluetooth headphones or speakers as SBC. If the radio fails to start,
 * **Not implemented:** reconnection started by the headset, and AVRCP
   browsing and cover art.
 
+## Wi-Fi Sync
+
+**Builds, and the HTTP side is tested in the simulator, but the network
+code has not run on hardware.**
+
+Copies music to the card from a browser on the same network, with the
+case closed. The RM2 module's CYW43439 does Wi-Fi as well as Bluetooth.
+
+**Setting it up.** Put a `wifi.txt` in the card's root folder: the
+network name on the first line and the password on the second (leave
+the second line out for an open network). WPA2 and WPA/WPA2 networks
+work; a WPA3-only network doesn't.
+
+```
+My Home Network
+my password
+```
+
+**Using it.** Settings → **Wi-Fi Sync**. Like Disk Mode, it stops
+playback and closes the library. The screen shows **http://ripod.local**
+and the player's IP address. Open either in a browser, then add folders
+or files, or drag them onto the page. Folders are kept: an album folder
+lands as `Music/<folder>/…`. Press **MENU** on the player when done. If
+anything arrived, the library is rescanned (this clears the resume point,
+as Disk Mode does). Wi-Fi Sync also ends by itself after 10 minutes
+without a transfer (`WIFI_IDLE_MS`), to save the battery.
+
+* **Speed:** roughly 0.5–1 MB/s, so an album takes about a minute. Use a
+  card reader for the first big load.
+* **Security:** while the screen is open, anyone on the same network can
+  upload files into `Music/`. Nothing can be read, listed or deleted,
+  and names that would leave `Music/` (`..`, hidden names, characters FAT
+  doesn't allow) are refused. The password is stored as plain text in
+  `wifi.txt` on the card.
+
+**How it works.**
+
+* `src/core/websync.c` is the HTTP server, with no network code, so the
+  simulator runs it as is. `GET /` returns the upload page (HTML and
+  JavaScript, about 3 KB, in `websync.c`). The page sends each file as
+  `PUT /upload/<path>` with the raw file as the body. One request per
+  connection, and every reply closes it. One upload at a time (the page
+  sends files one after another); a second gets 503. A file whose
+  connection drops before the end is deleted.
+* Uploads are written in 16 KB pieces, so the card sees multi-sector
+  writes. The 26 KB of connection and write buffers are allocated when
+  Wi-Fi Sync starts and freed when it ends (`ws_begin()` / `ws_end()`).
+* `src/target/wifi_sync.c` joins the network
+  (`cyw43_arch_wifi_connect_async`, WPA2 mixed), and once DHCP gives an
+  address, listens on port 80 with lwIP's raw TCP API and announces
+  `ripod.local` over mDNS. lwIP runs in the CYW43 background context, the
+  same as BTstack (`pico_cyw43_arch_lwip_threadsafe_background`). Its
+  callbacks only queue received data. `wifi_task()`, from the UI loop,
+  passes the data to websync and acknowledges it with `tcp_recved()`
+  only after it is written. The TCP window (4 segments,
+  `src/target/net/lwipopts.h`) therefore holds the sender to the card's
+  speed.
+* Bluetooth stays on. Playback is stopped, so nothing streams, and the
+  two share the radio.
+
 ## Simulator and tests
 
 ```sh
@@ -259,6 +321,9 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 * the splash screen read from `splash.txt`, at startup and wake (the
   scripted simulator saves the screen shown during each blocking delay of
   1 s or more as `splash_N.ppm`);
+* Wi-Fi Sync (`wifi.script`): joining, the page, uploads into new
+  folders (compared byte for byte with the source), unsafe names refused
+  (`..`, `%2E%2E`, hidden, `:`), and the rescan that adds the new songs;
 * AVRCP (`avrcp.script`): headset buttons, absolute volume both ways, and
   the track and play status reported to the headset.
 
@@ -324,9 +389,10 @@ writes `/.ripod/`:
 
 ## Memory budget (RP2350B, 520 KB SRAM)
 
-The linked firmware uses about 290 KB of static RAM (framebuffer, audio
-ring, both stacks, BTstack and CYW43 buffers), which leaves about 220 KB
-of heap for Tremor and the library scan. The 8 MB PSRAM is not used yet.
+The linked firmware uses about 325 KB of static RAM (framebuffer, audio
+ring, both stacks, BTstack, CYW43 and lwIP buffers), which leaves about
+195 KB of heap for Tremor and the library scan. The 8 MB PSRAM is not
+used yet.
 
 | Item | Size |
 |---|---|
@@ -336,6 +402,8 @@ of heap for Tremor and the library scan. The 8 MB PSRAM is not used yet.
 | Core 0 stack | 16 KB |
 | Tremor heap per open file | typically 60–200 KB |
 | Library scan (only while playback is stopped) | 128 KB sort chunk + ≈20 KB |
+| lwIP (Wi-Fi Sync): receive pool, heap, connections | ≈30 KB |
+| Wi-Fi Sync buffers (heap, only while it runs) | ≈26 KB |
 | FatFs, label cache, misc | ≈20 KB |
 
 ## UI behaviour (click wheel)

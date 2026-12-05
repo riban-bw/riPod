@@ -109,6 +109,33 @@ bool usb_disk_ejected(void) { return false; }
 bool usb_disk_written(void) { return false; }
 void usb_task(void) {}
 
+/* ---------------- Wi-Fi (simulated network) ----------------
+ * Joining takes 1 s. A network named "nonet" isn't found, and the password
+ * "wrong" is refused. Scripts play the browser (sim_main.c: get, upload),
+ * calling websync directly, so wifi_task() has nothing to do. */
+static wifi_state_t wifi_st = WIFI_OFF;
+static uint32_t     wifi_ready_at;
+bool wifi_available(void) { return true; }
+void wifi_start(const char *ssid, const char *pass)
+{
+    printf("[sim] wifi: joining %s\n", ssid);
+    wifi_ready_at = hal_millis() + 1000;
+    wifi_st = !strcmp(ssid, "nonet") ? WIFI_NO_NET
+            : !strcmp(pass, "wrong") ? WIFI_BAD_PASS : WIFI_JOINING;
+}
+void wifi_stop(void)
+{
+    if (wifi_st != WIFI_OFF) printf("[sim] wifi: off\n");
+    wifi_st = WIFI_OFF;
+}
+wifi_state_t wifi_state(void)
+{
+    if (wifi_st == WIFI_JOINING && hal_millis() >= wifi_ready_at) wifi_st = WIFI_READY;
+    return wifi_st;
+}
+void wifi_address(char *buf, int n) { snprintf(buf, (size_t)n, "192.168.1.50"); }
+void wifi_task(void) {}
+
 /* ---------------- Bluetooth (simulated headsets) ----------------
  * Scanning finds two fake devices after 2 s; connecting takes 1 s. Audio
  * still goes to the WAV file. Lets scripts exercise the Bluetooth menu.

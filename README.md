@@ -13,8 +13,8 @@ soldering and no custom PCB.
 
 The interface copies the iPod's menus: Music → Artists / Albums / Songs /
 Genres, Shuffle Songs, Now Playing with scrub and volume, Settings,
-Bluetooth, USB disk mode, and firmware updates over USB without
-opening the case. Holding ▶❙❙ puts it into deep sleep;
+Bluetooth, USB disk mode, Wi-Fi Sync (copy music from a browser over
+Wi-Fi), and firmware updates over USB without opening the case. Holding ▶❙❙ puts it into deep sleep;
 touching the wheel wakes it where it left off.
 
 A splash screen shows at startup and on waking from sleep. It says
@@ -127,9 +127,12 @@ Script commands (one per line, `#` starts a comment):
 | `bt_volume <0-127>` | Change the volume on the simulated headset |
 | `usb on\|off` | Connect or disconnect a simulated computer |
 | `picotool bootsel\|reboot` | A picotool request to restart into the bootloader, or back into the firmware |
+| `get <path> <status>` | Wi-Fi Sync: a browser GET; fail unless the reply has this status |
+| `upload <file> <path> <status>` | Wi-Fi Sync: PUT `<file>` (relative to the card) to `/upload/<path>`; `%XX` escapes allowed in both |
+| `songs <n>` | Fail unless the library has `<n>` songs |
 
 See `demo.script`, `playall.script`, `sleep.script`, `bt.script`,
-`avrcp.script` and `fw.script` for examples.
+`avrcp.script`, `fw.script` and `wifi.script` for examples.
 `./run_tests.sh [work_dir]` builds every variant and runs all the scripted
 checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
@@ -141,4 +144,5 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
 | Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA to the PCM5102A, ST7789, SD SPI, USB MSC and reset interface, deep sleep, battery) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** |
 | Bluetooth audio (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio). |
+| Wi-Fi Sync (`src/core/websync.c`, `src/target/wifi_sync.c`) | Upload page and HTTP server run in the simulator (uploads, unsafe names, rescan), and over real TCP in a host test. The lwIP and Wi-Fi code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#wi-fi-sync). |
 | Click-wheel protocol | Packet format from Rockbox. Edge, voltage and idle level need confirming with a logic analyser (HARDWARE.md §7.1). |

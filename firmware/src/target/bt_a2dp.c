@@ -3,8 +3,8 @@
  * as SBC. bt_init() also starts the CYW43 driver, which the board needs for
  * VBUS sense (WL_GPIO2).
  *
- * BTstack runs from the CYW43 async context (pico_cyw43_arch_none, which
- * uses the threadsafe background context), i.e. in a low-priority interrupt on core 0. The bt_* calls
+ * BTstack runs from the CYW43 async context (pico_cyw43_arch_lwip_threadsafe_background,
+ * shared with lwIP for Wi-Fi Sync), i.e. in a low-priority interrupt on core 0. The bt_* calls
  * come from the UI loop on core 0 and take the same lock. A 10 ms BTstack
  * timer pulls PCM out of the audio ring (audio_pull), encodes it to SBC and
  * sends it when the link is ready, following BTstack's a2dp_source_demo.

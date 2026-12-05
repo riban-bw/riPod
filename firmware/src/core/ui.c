@@ -106,8 +106,11 @@ static const char *onoff(int v) { return v ? "On" : "Off"; }
 
 /* Settings has a Bluetooth entry only on targets with a radio. Update
  * Firmware is always last. */
-static int settings_count(void) { return bt_available() ? 8 : 7; }
+/* Settings: 0-5 fixed, then Bluetooth and Wi-Fi Sync if the radio is
+ * there, then Update Firmware last. */
+static int settings_count(void) { return 7 + bt_available() + wifi_available(); }
 #define SET_UPDATE (settings_count() - 1)
+#define SET_WIFI   (wifi_available() ? settings_count() - 2 : -1)
 
 /* Bluetooth view: On/Off, Search, then the devices found. */
 static int bt_rows(void) { return settings.bt_on ? 2 + bt_device_count() : 1; }
@@ -179,6 +182,7 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
         case 5: snprintf(text, tn, "Rescan Library"); break;
         }
         if (i == SET_UPDATE) { snprintf(text, tn, "Update Firmware"); return 0; }
+        if (i == SET_WIFI)   { snprintf(text, tn, "Wi-Fi Sync"); return 0; }
         switch (i) {
         case 6: snprintf(text, tn, "Bluetooth");
                 snprintf(right, rn, "%s", bt_state() == BT_CONNECTED ? "Connected" : onoff(settings.bt_on));
@@ -534,6 +538,7 @@ static void select_item(view_t *v, int i)
         break;
     case K_SETTINGS:
         if (i == SET_UPDATE) { app_firmware_update(); return; }
+        if (i == SET_WIFI)   { app_wifi_sync(); return; }
         switch (i) {
         case 0: settings.shuffle ^= 1; player_set_shuffle(settings.shuffle); break;
         case 1: settings.repeat = (settings.repeat + 1) % 3; player_set_repeat(settings.repeat); break;
@@ -600,15 +605,23 @@ void ui_show_volume(void) { vol_until = now_ms + 1500; dirty = true; }
 
 void ui_show_now_playing(void) { open_now_playing(); }
 
-void ui_message(const char *title, const char *l1, const char *l2)
+void ui_message3(const char *title, const char *l1, const char *l2, const char *l3)
 {
     draw_titlebar(title);
     gfx_fill(0, UI_TITLE_H, LCD_W, LCD_H - UI_TITLE_H, C_BG);
     int y = UI_TITLE_H + (LCD_H - UI_TITLE_H) / 2 - FONT_MENU.height;
+    if (l3) y -= (FONT_SMALL.height + 4) / 2;
     if (l1) gfx_text_center(&FONT_MENU, 0, y, LCD_W, l1, C_TEXT);
-    if (l2) gfx_text_center(&FONT_SMALL, UI_MARGIN, y + FONT_MENU.height + 4,
-                            LCD_W - 2 * UI_MARGIN, l2, C_DIM);
+    y += FONT_MENU.height + 4;
+    if (l2) gfx_text_center(&FONT_SMALL, UI_MARGIN, y, LCD_W - 2 * UI_MARGIN, l2, C_DIM);
+    y += FONT_SMALL.height + 4;
+    if (l3) gfx_text_center(&FONT_SMALL, UI_MARGIN, y, LCD_W - 2 * UI_MARGIN, l3, C_DIM);
     lcd_update(0, LCD_H);
+}
+
+void ui_message(const char *title, const char *l1, const char *l2)
+{
+    ui_message3(title, l1, l2, NULL);
 }
 
 /* Splash: up to SPLASH_LINES lines from SPLASH_FILE (UTF-8, any line

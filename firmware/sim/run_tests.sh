@@ -34,6 +34,13 @@ echo "== Bluetooth menu (simulated headsets)"
 echo "== AVRCP: headset buttons, absolute volume, track info"
 ./build/ipodsim "$W/card" avrcp.script "$W/avrcp" | grep -E "headset (volume|play)|audio produced|FAIL"
 
+echo "== Wi-Fi Sync: join, upload, unsafe names refused, rescan"
+printf 'Test Network\r\nsecret\r\n' > "$W/card/wifi.txt"
+./build/ipodsim "$W/card" wifi.script "$W/wifi" | grep -E "wifi|library|FAIL"
+cmp "$W/card/Music/Zed/Art/01 Big Cover.ogg" "$W/card/Music/New Artist/First Album/01 Upload.ogg" && echo "upload identical"
+[ ! -e "$W/card/escape.ogg" ] && [ ! -e "$W/card/Music/escape.ogg" ] || { echo "FAIL: escaped upload"; exit 1; }
+rm -rf "$W/card/wifi.txt" "$W/card/Music/New Artist" "$W/card/Music/Loose.ogg"
+
 echo "== external merge sort with 4-record runs == in-RAM sort"
 make -s clean >/dev/null; make -s -j8 EXTRA=-DLIB_SORT_CHUNK=4
 rm -rf "$W/card/.ripod"
