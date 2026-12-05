@@ -185,6 +185,9 @@ to Bluetooth headphones or speakers as SBC. If the radio fails to start,
   uses "just works" or PIN 0000. Link keys live in the last two flash
   sectors; the last headset is saved in `settings.bin` and reconnected at
   boot and after wake.
+* **Title bar:** a Bluetooth rune next to the battery icon shows the
+  state: none while Bluetooth is off, grey while it is on with no
+  headset, blinking blue while connecting, and blue when connected.
 * **Routing:** while a headset is streaming, the I2S DMA plays silence and
   a 10 ms BTstack timer pulls PCM from the same audio ring
   (`audio_pull()` in `audio_i2s.c`), encodes SBC and sends it. The

@@ -25,6 +25,8 @@
 #define C_TRACK     RGB(225, 228, 233)
 #define C_BATT      RGB(60, 180, 70)
 #define C_BATT_LOW  RGB(220, 50, 40)
+#define C_BT_ON     RGB(150, 155, 165)  /* Bluetooth on, no headset      */
+#define C_BT_LINK   RGB(28, 100, 212)   /* headset connected              */
 
 /* ---- views ---- */
 enum { K_MAIN, K_MUSIC, K_ARTISTS, K_ARTIST_ALBUMS, K_ALBUMS, K_GENRES, K_TRACKS,
@@ -276,6 +278,40 @@ static void draw_lock(int x, int y, int h)
     gfx_fill(x, y + h / 3, w, h - h / 3, C_TEXT);
 }
 
+/* 2-pixel-wide line, for the Bluetooth rune. */
+static void draw_line(int x0, int y0, int x1, int y1, color_t c)
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        gfx_fill(x0, y0, 2, 1, c);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+/* Bluetooth rune, w wide and h tall: grey while the radio is on, blue with
+ * a headset connected, blinking while connecting. Nothing when it's off. */
+#define BT_ICON_W(h) ((h) / 2 + 2)
+static bool draw_bt(int x, int y, int h)
+{
+    if (!bt_available()) return false;
+    bt_state_t st = bt_state();
+    if (st == BT_OFF) return false;
+    color_t c = st == BT_CONNECTED ? C_BT_LINK
+              : st == BT_CONNECTING && (now_ms / 500) % 2 ? C_BT_LINK : C_BT_ON;
+    int w = h / 2, cx = x + w / 2, q = h / 4;
+    draw_line(cx, y, cx, y + h - 1, c);                    /* spine            */
+    draw_line(cx, y, x + w, y + q, c);                     /* upper arrowhead  */
+    draw_line(x + w, y + q, x, y + h - 1 - q, c);
+    draw_line(cx, y + h - 1, x + w, y + h - 1 - q, c);     /* lower arrowhead  */
+    draw_line(x + w, y + h - 1 - q, x, y + q, c);
+    return true;
+}
+
 static void draw_status_icon(int x, int y, int h)
 {
     player_info_t pi;
@@ -296,9 +332,14 @@ static void draw_titlebar(const char *title)
     int iy = (UI_TITLE_H - ih) / 2;
     draw_status_icon(UI_MARGIN / 2 + 2, iy, ih | 1);
     if (hal_hold_switch()) draw_lock(UI_MARGIN / 2 + ih + 4, iy - 1, ih + 2);
-    draw_battery(LCD_W - UI_MARGIN / 2 - 2 * ih - 4, iy, ih);
+    int bx = LCD_W - UI_MARGIN / 2 - 2 * ih - 4;            /* battery */
+    draw_battery(bx, iy, ih);
+    draw_bt(bx - 6 - BT_ICON_W(ih + 2), iy - 1, ih + 2);
+    /* The title is centred in the space between the widest left-hand
+     * icons (state + lock) and the right-hand ones (Bluetooth + battery). */
+    int tx = LCD_W - (bx - 6 - BT_ICON_W(ih + 2)) + 2;
     int ty = (UI_TITLE_H - FONT_TITLE.height) / 2;
-    gfx_text_center(&FONT_TITLE, 3 * ih + 6, ty, LCD_W - 6 * ih - 12, title, C_TEXT);
+    gfx_text_center(&FONT_TITLE, tx, ty, LCD_W - 2 * tx, title, C_TEXT);
 }
 
 static void draw_chevron(int x, int y, int h, color_t c)
@@ -729,6 +770,12 @@ void ui_tick(uint32_t now)
     player_info_t pi;
     player_get_info(&pi);
     if (pi.state != last_state) { last_state = pi.state; dirty = true; }
+    /* Title-bar Bluetooth icon: redraw on a change, and blink while
+     * connecting. */
+    static bt_state_t last_bt;
+    bt_state_t bs = bt_available() ? bt_state() : BT_OFF;
+    if (bs != last_bt) { last_bt = bs; dirty = true; }
+    if (bs == BT_CONNECTING && period > 500) period = 500;
     if (v->kind == K_NOWPLAYING) {
         if (pi.track_seq != np_seq) { np_seq = pi.track_seq; dirty = true; }
         if (vol_until && now >= vol_until) { vol_until = 0; dirty = true; }
