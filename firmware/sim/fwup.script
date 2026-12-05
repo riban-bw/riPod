@@ -1,0 +1,34 @@
+# Firmware update over Wi-Fi (Wi-Fi from wifi.txt): Wi-Fi Sync refuses
+# files that aren't riPod firmware for the RP2350, accepts ripod.uf2, and
+# leaving asks before installing. MENU cancels; the second time, SELECT
+# installs: write, verify, restart.
+wait 1500
+scroll 3
+click select
+scroll 7
+click select
+scroll 1
+click select
+put fw/rp2040.uf2 /firmware 400
+put fw/not_ripod.uf2 /firmware 400
+put fw/truncated.uf2 /firmware 400
+put fw/good.uf2 /firmware 201
+shot fwup1_received
+click menu
+wait 200
+shot fwup2_ask
+click menu
+wait 200
+shot fwup3_cancelled
+scroll 3
+click select
+scroll 7
+click select
+scroll 1
+click select
+put fw/good.uf2 /firmware 201
+click menu
+wait 200
+click select
+wait 500
+shot fwup4_after

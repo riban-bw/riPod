@@ -11,6 +11,7 @@
 #include <string.h>
 #include <strings.h>
 #include "config.h"
+#include "fwupdate.h"
 #include "hal.h"
 #include "vfs.h"
 
@@ -33,6 +34,8 @@ struct ws_conn {
     int         out_len, out_pos;
     const char *body;
     int         body_len, body_pos;
+    bool        firmware;           /* PUT /firmware: ripod.uf2           */
+    char        reply[96];
 };
 
 static ws_conn   *conns;            /* WS_MAX_CONN, from ws_begin()  */
@@ -48,7 +51,7 @@ static const char page[] =
     "<title>riPod Wi-Fi Sync</title>\n"
     "<style>\n"
     "body{font:16px/1.45 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em;color:#111}\n"
-    "h1{font-size:1.5em;margin-bottom:.3em}\n"
+    "h1{font-size:1.5em;margin-bottom:.3em}\nh2{font-size:1.15em;margin-top:2em}\n"
     ".b{display:inline-block;padding:.55em 1em;margin:.3em .4em .3em 0;border:1px solid #1c64d4;border-radius:6px;color:#1c64d4;cursor:pointer}\n"
     ".b:hover{background:#eef4fd}\n"
     "input{display:none}\n"
@@ -66,6 +69,10 @@ static const char page[] =
     "<progress id=\"p\" value=\"0\" max=\"1\"></progress>\n"
     "<p id=\"s\">Nothing copied yet.</p>\n"
     "<div id=\"log\"></div>\n"
+    "<h2>Firmware</h2>\n"
+    "<p>To update the riPod, send it <code>ripod.uf2</code>. It checks the file, then asks before installing when you press MENU.</p>\n"
+    "<label class=\"b\">Send ripod.uf2<input id=\"u\" type=\"file\" accept=\".uf2\"></label>\n"
+    "<p id=\"us\"></p>\n"
     "<script>\n"
     "const $=i=>document.getElementById(i),q=[];let busy=0,tot=0,done=0,n=0,bad=0;\n"
     "function show(t){$('s').textContent=t;$('p').max=tot||1}\n"
@@ -84,6 +91,10 @@ static const char page[] =
     " if(e.isFile)e.file(f=>{out.push([p+f.name,f]);r()},()=>r());\n"
     " else{const rd=e.createReader(),all=[];const more=()=>rd.readEntries(es=>{\n"
     "  if(!es.length)Promise.all(all).then(()=>r());else{es.forEach(x=>all.push(walk(x,p+e.name+'/',out)));more()}},()=>r());more()}})}\n"
+    "$('u').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const x=new XMLHttpRequest(),u=$('us');\n"
+    " x.open('PUT','/firmware');x.upload.onprogress=v=>{u.textContent='Sending '+Math.round(100*v.loaded/f.size)+'%'};\n"
+    " u.textContent='Checking...';x.onload=()=>{u.textContent=x.status==201?x.responseText+' Press MENU on the riPod to install it.':'Not accepted: '+x.responseText};\n"
+    " x.onerror=()=>{u.textContent='Connection lost'};x.send(f)};\n"
     "$('f').onchange=e=>{add([...e.target.files].map(f=>[f.name,f]));e.target.value=''};\n"
     "$('d').onchange=e=>{add([...e.target.files].map(f=>[f.webkitRelativePath||f.name,f]));e.target.value=''};\n"
     "const d=$('drop');\n"
@@ -221,6 +232,25 @@ static void body_done(ws_conn *c)
         upload_end(c, ok);
         if (!ok) { c->status = 500; c->msg = "Write failed. Is the card full?"; }
     }
+    if (!c->status && c->firmware) {          /* check it before saying yes */
+        fwu_info_t info;
+        const char *why;
+        vfs_remove(FWU_FILE);
+        if (!fwu_check(FWU_TMP, &info, &why)) {
+            vfs_remove(FWU_TMP);
+            c->status = 400;
+            c->msg = why;
+        } else if (!vfs_rename(FWU_TMP, FWU_FILE)) {
+            vfs_remove(FWU_TMP);
+            c->status = 500;
+            c->msg = "Can't save the file";
+        } else {
+            snprintf(stats.firmware, sizeof stats.firmware, "%s", info.version);
+            snprintf(c->reply, sizeof c->reply, "riPod %s received.", info.version);
+            respond_text(c, 201, c->reply);
+            return;
+        }
+    }
     if (c->status) {
         stats.failed++;
         respond_text(c, c->status, c->msg);
@@ -259,7 +289,8 @@ static void headers_done(ws_conn *c)
             respond_text(c, 404, "Not found");
         return;
     }
-    if (strcmp(method, "PUT") || strncmp(target, "/upload/", 8)) {
+    c->firmware = !strcmp(target, "/firmware");
+    if (strcmp(method, "PUT") || (!c->firmware && strncmp(target, "/upload/", 8))) {
         respond_text(c, 405, "Not allowed");
         return;
     }
@@ -269,14 +300,24 @@ static void headers_done(ws_conn *c)
      * thrown away), so the browser sees the reply rather than a reset. */
     c->state = S_BODY;
     c->body_left = (uint32_t)len;
-    if (!make_path(target + 8, c->path, sizeof c->path)) {
+    if (c->firmware) {
+        snprintf(c->path, sizeof c->path, "%s", FWU_TMP);
+        vfs_mkdir(LIB_DIR);
+        if (len == 0 || len % 512 || (uint32_t)len > FWU_MAX) {
+            c->status = 400;
+            c->msg = "Not a UF2 file";
+        }
+    } else if (!make_path(target + 8, c->path, sizeof c->path)) {
         c->status = 400;
         c->msg = "Bad file name";
+    }
+    if (c->status) {
+        /* answered after the body */
     } else if (uploader) {
         c->status = 503;
         c->msg = "Busy with another file";
     } else {
-        make_dirs(c->path);
+        if (!c->firmware) make_dirs(c->path);
         c->file = vfs_open(c->path, VFS_WRITE);
         if (!c->file) {
             c->status = 500;
@@ -285,7 +326,7 @@ static void headers_done(ws_conn *c)
             uploader = c;
             wbuf_len = 0;
             stats.receiving = true;
-            const char *base = strrchr(c->path, '/') + 1;
+            const char *base = c->firmware ? "ripod.uf2" : strrchr(c->path, '/') + 1;
             snprintf(stats.current, sizeof stats.current, "%s", base);
         }
     }

@@ -1,0 +1,13 @@
+# Wi-Fi Sync: send fw/next.uf2, leave, and install it (run_tests.sh).
+wait 3500
+scroll 3
+click select
+scroll 7
+click select
+scroll 1
+click select
+put fw/next.uf2 /firmware 201
+click menu
+wait 200
+click select
+wait 500

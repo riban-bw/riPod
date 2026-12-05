@@ -274,6 +274,143 @@ void net_ssdp(const char *msg, uint32_t ms,
     hal_delay_ms(ms);                   /* the device would have waited */
 }
 
+/* ---------------- Firmware flash (simulated A/B partitions) ----------------
+ * Two 4 MB partitions, which one runs, and the stash of a retired image's
+ * first sector, as on the target (src/target/fwflash.c). With SIM_FLASH
+ * set they live in that file, so separate runs act as restarts:
+ * fwflash_boot() records a pending switch, and the next run starts from the
+ * other partition (unless SIM_TRIAL_FAIL is set: the new image "never
+ * started", so the bootrom goes back), and hal_firmware_confirm() reports
+ * the update. Without SIM_FLASH it is all in memory. SIM_NO_PT=1 acts as a
+ * board without a partition table. fwflash_boot() prints the CRC-32 of the
+ * image (trailing 0xFF trimmed) for run_tests.sh. */
+#define SIM_PART (4u << 20)
+#define SIM_SEC  FWFLASH_SECTOR
+typedef struct {
+    uint32_t running, pending, update_boot;
+    uint32_t stash_ok, stash_part, stash_crc1;
+    char     stash_version[24];
+    uint8_t  stash[SIM_SEC];
+} sim_flash_hdr_t;
+static sim_flash_hdr_t fh;
+static uint8_t *fparts;               /* 2 x SIM_PART */
+static bool fl_loaded;
+
+static void fl_save(void)
+{
+    const char *path = getenv("SIM_FLASH");
+    if (!path) return;
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(&fh, sizeof fh, 1, f);
+    fwrite(fparts, 2 * SIM_PART, 1, f);
+    fclose(f);
+}
+
+static void fl_load(void)
+{
+    if (fl_loaded) return;
+    fl_loaded = true;
+    fparts = malloc(2 * SIM_PART);
+    memset(fparts, 0xFF, 2 * SIM_PART);
+    memset(&fh, 0, sizeof fh);
+    const char *path = getenv("SIM_FLASH");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (f) {
+        if (fread(&fh, sizeof fh, 1, f) != 1 || fread(fparts, 2 * SIM_PART, 1, f) != 1)
+            memset(&fh, 0, sizeof fh);
+        fclose(f);
+    }
+    fh.update_boot = 0;
+    if (fh.pending) {                 /* this run is the restart */
+        if (!getenv("SIM_TRIAL_FAIL")) { fh.running ^= 1; fh.update_boot = 1; }
+        fh.pending = 0;
+        printf("[sim] firmware: started from partition %c%s\n", "AB"[fh.running],
+               fh.update_boot ? " (flash update boot)" : " (the new image didn't start)");
+        fl_save();
+    }
+}
+
+static uint8_t *spare(void) { return fparts + (fh.running ^ 1) * SIM_PART; }
+
+static uint32_t crc32(const uint8_t *p, uint32_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & -(c & 1)); }
+    return ~c;
+}
+
+static bool erased(const uint8_t *p)
+{
+    for (int i = 0; i < SIM_SEC; i++) if (p[i] != 0xFF) return false;
+    return true;
+}
+
+uint32_t fwflash_capacity(void)
+{
+    if (getenv("SIM_NO_PT")) return 0;
+    fl_load();
+    return SIM_PART;
+}
+bool fwflash_write(uint32_t offset, const uint8_t *sector)
+{
+    if (!fparts || offset % SIM_SEC || offset + SIM_SEC > SIM_PART) return false;
+    if (offset == 0) fh.stash_ok = 0;
+    memcpy(spare() + offset, sector, SIM_SEC);
+    return true;
+}
+bool fwflash_read(uint32_t offset, void *buf, int len)
+{
+    if (!fparts || len < 0 || offset + (uint32_t)len > SIM_PART) return false;
+    memcpy(buf, spare() + offset, (size_t)len);
+    return true;
+}
+bool fwflash_retire(const char *version)
+{
+    if (!fparts || erased(spare())) return false;
+    memcpy(fh.stash, spare(), SIM_SEC);
+    fh.stash_part = fh.running ^ 1;
+    fh.stash_crc1 = crc32(spare() + SIM_SEC, SIM_SEC);
+    snprintf(fh.stash_version, sizeof fh.stash_version, "%s", version);
+    fh.stash_ok = 1;
+    memset(spare(), 0xFF, SIM_SEC);
+    fl_save();
+    printf("[sim] firmware: previous image %s retired\n", version[0] ? version : "(unknown)");
+    return true;
+}
+bool fwflash_previous(char *version, int n)
+{
+    if (!fparts || !fh.stash_ok || fh.stash_part != (fh.running ^ 1) || !erased(spare()) ||
+        crc32(spare() + SIM_SEC, SIM_SEC) != fh.stash_crc1)
+        return false;
+    snprintf(version, (size_t)n, "%s", fh.stash_version);
+    return true;
+}
+bool fwflash_restore(void)
+{
+    char v[24];
+    if (!fwflash_previous(v, sizeof v)) return false;
+    memcpy(spare(), fh.stash, SIM_SEC);
+    printf("[sim] firmware: previous image %s restored\n", v);
+    return true;
+}
+void fwflash_boot(void)
+{
+    uint32_t n = SIM_PART;
+    while (n && spare()[n - 1] == 0xFF) n--;
+    printf("[sim] firmware: restart into partition %c, %u bytes, crc32 %08x\n",
+           "AB"[fh.running ^ 1], n, crc32(spare(), n));
+    fh.pending = 1;
+    fl_save();
+    fh.pending = 0;                   /* this process carries on as before */
+}
+bool hal_firmware_confirm(void)
+{
+    if (getenv("SIM_NO_PT")) return false;
+    fl_load();
+    return fh.update_boot != 0;
+}
+
 /* ---------------- Bluetooth (simulated headsets) ----------------
  * Scanning finds two fake devices after 2 s; connecting takes 1 s. Audio
  * still goes to the WAV file. Lets scripts exercise the Bluetooth menu.

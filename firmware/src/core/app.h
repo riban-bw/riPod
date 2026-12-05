@@ -8,3 +8,5 @@ void app_wifi_sync(void);         /* Settings > Wi-Fi > Wi-Fi Sync: stop
                                      joined network until MENU             */
 void app_firmware_update(void);   /* wait for a computer, then restart into
                                      the USB bootloader (MENU cancels)      */
+void app_previous_firmware(void); /* ask, then switch back to the firmware
+                                     kept from before the last update      */

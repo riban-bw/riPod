@@ -4,6 +4,8 @@
  *   GET  /                 the upload page (src/core/websync.c)
  *   PUT  /upload/<path>    body = file contents, saved as
  *                          WIFI_MUSIC_DIR/<path>; folders are created
+ *   PUT  /firmware         body = ripod.uf2, checked (fwupdate.h) and kept
+ *                          as FWU_FILE for the app to offer
  *
  * Each TCP connection gets a ws_conn. The network glue feeds received bytes
  * to ws_input(), sends what ws_output() returns, and closes the connection
@@ -35,6 +37,7 @@ typedef struct {
     int      failed;
     bool     receiving;                    /* an upload is in progress     */
     char     current[64];                  /* its file name                */
+    char     firmware[24];                 /* version of a firmware received */
     uint32_t last_activity_ms;             /* hal_millis() of the last byte */
 } ws_stats_t;
 

@@ -8,6 +8,7 @@
  * Script commands (one per line, '#' comments):
  *   wait <ms>                 advance time
  *   scroll <steps>            spin the wheel (+ clockwise, - counter)
+ *   put <file> <target> <st>  Wi-Fi Sync: PUT a card file to any target
  *   click <btn>               btn: menu play next prev select
  *   hold <btn> <ms>           press and hold
  *   hold_switch on|off
@@ -81,8 +82,11 @@ static void url_decode(const char *s, char *out, size_t n)
 /* Plays the browser for Wi-Fi Sync: sends one request through websync, in
  * TCP-sized pieces with the app running in between, and returns the
  * reply's status (-1 if the server isn't up). */
+static char reply_text[128];       /* the last reply's body */
+
 static int http(const char *method, const char *target, const char *local)
 {
+    reply_text[0] = 0;
     if (wifi_state() != WIFI_READY) return -1;
     ws_conn *c = ws_open();
     if (!c) return -1;
@@ -108,7 +112,7 @@ static int http(const char *method, const char *target, const char *local)
         run(TICK);
     }
     if (f) fclose(f);
-    char resp[64] = "";
+    char resp[512] = "";
     size_t rlen = 0;
     const uint8_t *d;
     while ((n = ws_output(c, &d)) > 0) {
@@ -118,6 +122,8 @@ static int http(const char *method, const char *target, const char *local)
         ws_sent(c, n);
     }
     resp[rlen] = 0;
+    const char *body = strstr(resp, "\r\n\r\n");
+    if (body && strlen(body + 4) < 120) snprintf(reply_text, sizeof reply_text, "%s", body + 4);
     bool done = ws_finished(c);
     ws_close(c);
     int status = 0;
@@ -192,17 +198,19 @@ int main(int argc, char **argv)
         } else if (!strcmp(cmd, "bt_volume")) {
             sim_bt_volume(atoi(a1));
             run(50);
-        } else if (!strcmp(cmd, "get") || !strcmp(cmd, "upload")) {
-            bool up = !strcmp(cmd, "upload");
+        } else if (!strcmp(cmd, "get") || !strcmp(cmd, "upload") || !strcmp(cmd, "put")) {
+            bool up = strcmp(cmd, "get") != 0;
             char target[200];
-            snprintf(target, sizeof target, "%s%s", up ? "/upload/" : "", up ? a2 : a1);
+            snprintf(target, sizeof target, "%s%s", !strcmp(cmd, "upload") ? "/upload/" : "",
+                     up ? a2 : a1);
             int want = atoi(up ? a3 : a2);
             int got = http(up ? "PUT" : "GET", target, up ? a1 : NULL);
             if (got != want) {
-                printf("FAIL: %s %s: %d, expected %d\n", cmd, target, got, want);
+                printf("FAIL: %s %s: %d, expected %d (%s)\n", cmd, target, got, want, reply_text);
                 rc = 1;
             } else {
-                printf("[sim] wifi: %s %s -> %d\n", up ? "PUT" : "GET", target, got);
+                printf("[sim] wifi: %s %s -> %d%s%s\n", up ? "PUT" : "GET", target, got,
+                       reply_text[0] && got != 200 ? ": " : "", got != 200 ? reply_text : "");
             }
         } else if (!strcmp(cmd, "songs")) {
             uint32_t n = lib_track_count();

@@ -42,6 +42,10 @@
 #define WIFI_MUSIC_DIR     "/Music"
 #define WIFI_IDLE_MS       (10u * 60u * 1000u)  /* stop after 10 min idle  */
 
+/* ---- Firmware update over Wi-Fi (fwupdate.c) ----------------------------- */
+#define FWU_MIN_MV         3600     /* on battery, don't start below this    */
+#define FWU_ASK_MS         (60u * 1000u)    /* "Install?" gives up after     */
+
 /* ---- Network streaming (DLNA) ------------------------------------------ */
 #define STREAM_RX_BUF      (32 * 1024)  /* read-ahead per HTTP stream       */
 

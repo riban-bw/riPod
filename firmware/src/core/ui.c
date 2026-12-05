@@ -5,6 +5,7 @@
 #include <string.h>
 #include "config.h"
 #include "dlna.h"
+#include "fwupdate.h"
 #include "gfx.h"
 #include "hal.h"
 #include "library.h"
@@ -117,10 +118,12 @@ static int main_item(int i)
 static const char *onoff(int v) { return v ? "On" : "Off"; }
 
 /* Settings: 0-5 fixed, then Bluetooth and Wi-Fi if the radio is there,
- * then Update Firmware last. */
-static int settings_count(void) { return 7 + bt_available() + wifi_available(); }
+ * Previous Firmware if one is kept, then Update Firmware last. */
+static bool show_prev(void) { return fwu_previous() != NULL; }
+static int settings_count(void) { return 7 + bt_available() + wifi_available() + show_prev(); }
 #define SET_UPDATE (settings_count() - 1)
-#define SET_WIFI   (wifi_available() ? settings_count() - 2 : -1)
+#define SET_PREV   (show_prev() ? settings_count() - 2 : -1)
+#define SET_WIFI   (wifi_available() ? settings_count() - 2 - show_prev() : -1)
 
 /* Bluetooth view: On/Off, Search, then the devices found. */
 static int bt_rows(void) { return settings.bt_on ? 2 + bt_device_count() : 1; }
@@ -252,6 +255,11 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
         case 5: snprintf(text, tn, "Rescan Library"); break;
         }
         if (i == SET_UPDATE) { snprintf(text, tn, "Update Firmware"); return 0; }
+        if (i == SET_PREV) {
+            snprintf(text, tn, "Previous Firmware");
+            snprintf(right, rn, "%s", fwu_previous());
+            return 0;
+        }
         if (i == SET_WIFI) {
             snprintf(text, tn, "Wi-Fi");
             snprintf(right, rn, "%s", wifi_state() == WIFI_READY ? "Connected" : onoff(settings.wifi_on));
@@ -322,7 +330,7 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
             snprintf(right, rn, "%s%u.%02u V%s", pc, cv / 100, cv % 100, hal_charging() ? " +" : "");
             break;
         }
-        case 4: snprintf(text, tn, "Version"); snprintf(right, rn, "%s", FW_VERSION); break;
+        case 4: snprintf(text, tn, "Version"); snprintf(right, rn, "%s", fwu_running_version()); break;
         }
         return 0;
     }
@@ -940,6 +948,7 @@ static void select_item(view_t *v, int i)
         break;
     case K_SETTINGS:
         if (i == SET_UPDATE) { app_firmware_update(); return; }
+        if (i == SET_PREV)   { app_previous_firmware(); return; }
         if (i == SET_WIFI)   { push(K_WIFI, "Wi-Fi", wifi_rows(), 0, 0, 0, 0); return; }
         switch (i) {
         case 0: settings.shuffle ^= 1; player_set_shuffle(settings.shuffle); break;

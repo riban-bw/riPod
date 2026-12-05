@@ -17,7 +17,9 @@ Genres, Shuffle Songs, Now Playing with scrub and volume, Settings,
 Bluetooth, Wi-Fi (choose a network and type its password with the wheel),
 Media Servers (browse and stream from DLNA servers), USB disk mode, Wi-Fi
 Sync (copy music from a browser over Wi-Fi), and firmware updates over
-USB without opening the case. Bluetooth and Wi-Fi icons in the title bar
+USB or Wi-Fi without opening the case. A Wi-Fi update falls back to the
+old firmware by itself if the new one doesn't start, and the previous
+firmware is kept, so Settings → Previous Firmware can go back to it. Bluetooth and Wi-Fi icons in the title bar
 show whether each is on and connected. Holding ▶❙❙ puts it into deep sleep;
 touching the wheel wakes it where it left off.
 
@@ -133,10 +135,12 @@ Script commands (one per line, `#` starts a comment):
 | `picotool bootsel\|reboot` | A picotool request to restart into the bootloader, or back into the firmware |
 | `get <path> <status>` | Wi-Fi Sync: a browser GET; fail unless the reply has this status |
 | `upload <file> <path> <status>` | Wi-Fi Sync: PUT `<file>` (relative to the card) to `/upload/<path>`; `%XX` escapes allowed in both |
+| `put <file> <target> <status>` | Wi-Fi Sync: PUT `<file>` to any target, such as `/firmware` |
 | `songs <n>` | Fail unless the library has `<n>` songs |
 
 See `demo.script`, `playall.script`, `sleep.script`, `bt.script`,
-`avrcp.script`, `fw.script`, `wifi.script` and `dlna.script` for examples.
+`avrcp.script`, `fw.script`, `fwup.script`, `fwprev.script`,
+`wifi.script` and `dlna.script` for examples.
 The simulator has three fake Wi-Fi networks: "Home Network" (password
 `abba1234`), "Cafe Free" (open) and "Neighbour" (`letmein1`). Its
 network calls use real sockets, and it sends its DLNA search to the
@@ -155,4 +159,5 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 | Bluetooth audio (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio). |
 | Wi-Fi: networks, password entry, Wi-Fi Sync (`src/core/ui.c`, `websync.c`, `src/target/wifi.c`) | Menus, password entry, upload page and HTTP server run in the simulator against fake networks. The lwIP and Wi-Fi code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#wi-fi). |
 | Media Servers / DLNA (`src/core/dlna.c`, `http.c`, `stream.c`) | Discovery, browsing and streaming run in the simulator over real sockets against a local test server. The lwIP client code builds, but **has not run on hardware or against real servers.** See [FIRMWARE.md](docs/FIRMWARE.md#media-servers-dlna). |
+| Firmware update over Wi-Fi (`src/core/fwupdate.c`, `src/target/fwflash.c`, `pt.json`) | The UF2 check, install, verify, switching back to the previous firmware and the messages run in the simulator. A/B partitions with try-before-you-buy rollback; the flash and bootrom code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#over-wi-fi). |
 | Click-wheel protocol | Packet format from Rockbox. Edge, voltage and idle level need confirming with a logic analyser (HARDWARE.md §7.1). |

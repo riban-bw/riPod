@@ -9,6 +9,7 @@ The hardware is described in [HARDWARE.md](HARDWARE.md).
 ```
 firmware/
 ├── CMakeLists.txt            firmware build (Pico SDK)
+├── pt.json                   flash partition table (firmware A/B), built as pt.uf2
 ├── boards/                   board header, until a Pico SDK release has it
 ├── scripts/fetch_deps.sh     downloads Tremor, FatFs, minimp3, dr_flac; patches ffconf.h
 ├── src/core/                 portable code: no SDK calls, runs in the simulator
@@ -26,6 +27,7 @@ firmware/
 │   ├── player.c              queue, shuffle, repeat, seek, volume (core 1)
 │   ├── settings.c            persistent settings + resume point
 │   ├── websync.c             Wi-Fi Sync's HTTP server and upload page
+│   ├── fwupdate.c            firmware update over Wi-Fi: UF2 check, write, verify
 │   └── hal.h, vfs.h          the only interfaces to hardware
 ├── src/target/               Pico LiPo 2 XL W drivers
 │   ├── board.h               pin map
@@ -41,10 +43,11 @@ firmware/
 │   ├── usb_reset.c           picotool's reset interface (reboot to bootloader)
 │   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
 │   ├── wifi.c, net/          Wi-Fi scan/join, lwIP TCP server + client, SSDP, mDNS
+│   ├── fwflash.c             spare firmware partition, TBYB confirm, XIP windows
 │   └── hal_rp2350.c          peripheral power, deep sleep, battery, VBUS,
 │                             hold, piezo
 ├── sim/                      desktop simulator and tests
-└── tools/                    font generator, test-card generator
+└── tools/                    font generator, test-card and test-UF2 generators
 ```
 
 ## Building
@@ -56,14 +59,20 @@ export PICO_SDK_PATH=/path/to/pico-sdk        # 2.2.0 or later, with submodules
 cmake -B build
 cmake --build build -j
 # first flash: hold BOOT, switch the board off and on with POWER, then
-# copy build/ripod.uf2 to the RP2350 drive. After that, see below.
+# copy build/pt.uf2 to the RP2350 drive. It restarts into the drive again;
+# copy build/ripod.uf2. After that, see below.
 ```
+
+The build makes two files: `ripod.uf2`, the firmware, and `pt.uf2`, the
+flash partition table from `pt.json` (made with `picotool partition
+create`). The table only needs loading once.
 
 The board is fixed (`PICO_BOARD=pimoroni_pico_lipo2xl_w`). Its SDK header
 is only on the SDK's develop branch so far, so a copy lives in
 `firmware/boards/` and `CMakeLists.txt` adds that folder to
 `PICO_BOARD_HEADER_DIRS`. The SDK needs its `tinyusb`, `btstack` and
-`cyw43-driver` submodules; lwIP is not used (`pico_cyw43_arch_none`).
+`cyw43-driver` and `lwip` submodules
+(`pico_cyw43_arch_lwip_threadsafe_background`).
 
 Core 0 needs a 16 KB stack, but the SDK's linker script only has a 4 KB
 scratch bank for it, so `main()` switches core 0 to a static array before
@@ -130,6 +139,122 @@ Notes:
   this way: open the case and use BOOT + POWER.
 * The combo needs the wheel to keep sending packets while the buttons are
   held. **⚠ verify** on hardware (`WHEEL_DEBUG`).
+
+### Over Wi-Fi
+
+A fourth way, with no cable: send `ripod.uf2` from Wi-Fi Sync's page.
+
+1. Settings → Wi-Fi → Wi-Fi Sync, and open the address in a browser.
+2. Under **Firmware**, choose `ripod.uf2`. The player checks it as it
+   arrives and the page reports either "riPod 0.2.0 received" or why it
+   was refused: not a UF2, not RP2350 firmware (an RP2040 or RISC-V
+   build), not riPod firmware, blocks missing, too big, or no partition
+   table yet.
+3. Press **MENU** on the player. Songs that arrived are scanned first,
+   then it asks "Install riPod 0.2.0? Now running 0.1.0, which is kept".
+   **SELECT**
+   installs it; **MENU** (or a minute without an answer) cancels and
+   deletes the file.
+4. Installing stops playback, Bluetooth and Wi-Fi, writes the new firmware
+   into flash (about 20 s, with progress), reads it all back to check it,
+   and restarts. After the restart the player says "Updated" or "Not
+   updated".
+
+**Going back.** The firmware that was running before an update is kept.
+If the new one turns out to have a flaw, **Settings → Previous Firmware**
+(it shows the kept version) asks "Go back to riPod 0.1.0?" and, on
+SELECT, restarts into it in a second or two, exactly as it was. The
+firmware you leave is kept in turn, so the same row switches forward
+again. Settings, the library and pairings are on the card or in their
+own flash sectors, so they stay as they are. If the two firmwares use
+different library formats (`LIB_VERSION`), the library is rescanned after
+the switch. Settings carry over both ways as long as new fields are only
+ever added at the end of `settings_t`, as they have been so far.
+
+There is room for two firmwares, so installing an update replaces the
+kept one: the running firmware becomes the kept one and the old kept one
+is gone. That is also true when the new firmware fails its trial run;
+afterwards nothing is kept until the next successful update. The row
+only appears when there is something to go back to.
+
+On battery it refuses below 3.6 V (`FWU_MIN_MV`): "Charge the battery
+first".
+
+**Why this can't brick the player.** Flash holds two firmware
+partitions, A and B (4 MB each, `pt.json`), and the player runs from one
+of them. An update is written only into the other one, so the firmware
+that is running is never touched. Every build is marked "try before you
+buy" (TBYB, `PICO_CRT0_IMAGE_TYPE_TBYB=1`). After an update the RP2350's
+bootrom runs the new image once, on trial, with a watchdog armed. The new
+firmware confirms itself (`hal_firmware_confirm()`, which calls
+`rom_explicit_buy()`) only after it has started up as far as the end
+of the splash screen (display, card, settings and library loaded). If it crashes or hangs before that, the
+watchdog (about 16 s) or the next restart goes back to the old image and
+the screen says "riPod 0.2.0 didn't start".
+
+Only one partition may hold a bootable image, or the bootrom would choose
+between them by itself on an ordinary start. So after a confirmed update
+or switch, the other image is **retired**: its first 4 KB sector (which
+holds the IMAGE_DEF block the bootrom looks for) is copied to a stash
+outside the partitions and then erased. The rest of the image is left in
+place. Going back puts that sector back and restarts into the partition
+with a flash-update boot. The stash records the partition, the image's
+version (found by its identity string), and CRCs of the stashed sector
+and of the partition's second sector, so it is never restored onto a
+different image. Writing an update into the partition forgets it.
+
+The bootrom also does this for a UF2 copied to the RP2350 drive and for
+`picotool load -x` (which restarts with a flash-update boot): each goes
+into the partition that isn't running and gets the same trial run.
+
+**First-time setup.** Over-the-air updates need the partition table,
+which is loaded once over USB: copy `pt.uf2` to the RP2350 drive, then
+`ripod.uf2`. Until then, the Wi-Fi page refuses firmware with "Load
+pt.uf2 over USB once first". Loading `pt.uf2` overwrites the start of
+flash, so the firmware has to be copied again straight after it.
+Settings, the library and Bluetooth pairings are kept.
+
+**How it works.**
+
+* `src/core/websync.c` takes `PUT /firmware` into `/.ripod/update.tmp`.
+  When the upload is complete, `fwu_check()` (`src/core/fwupdate.c`)
+  reads every 512-byte UF2 block. It checks the magic numbers, the family
+  (`rp2350-arm-s` only; the build's extra `absolute` block for the
+  RP2350-E10 workaround is skipped), that the block numbers are complete
+  and in order and the addresses rise from 0x10000000, and that the image
+  fits the partition. The image must also contain the string
+  `riPod-fw-id:<version>` (`fw_id[]` in `fwupdate.c`; the checker keeps
+  its search key with every byte plus one, so it doesn't find itself).
+  A good file is renamed to `/.ripod/update.uf2` and the page gets 201
+  with the version; a bad one is deleted and the page gets 400 with the
+  reason.
+* `fwu_install()` builds each 4 KB flash sector from its blocks (0xFF in
+  gaps), erases and programs it with `fwflash_write()`, then compares
+  every block with flash. Before restarting, the app writes
+  `/.ripod/update.txt` (the new version) for the message after the restart.
+* `src/target/fwflash.c` asks the bootrom where a UF2 would go
+  (`rom_get_uf2_target_partition()`), which is always the partition that
+  isn't running, and refuses if that is the running one or if there is no
+  table. Writes go through `flash_safe_execute()`, which pauses core 1.
+  `fwflash_boot()` calls `rom_reboot()` with
+  `REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE`.
+* The bootrom maps whichever partition runs at 0x10000000 (QMI address
+  translation window 0). At startup, `fwflash_init()` points window 3
+  (0x10C00000) straight at the top 4 MB of flash, so BTstack's pairing
+  storage (12 KB just before the last sector) reads correctly from either
+partition. The stash (two sectors 64 KB from the end) is read the same
+way. Window
+  2 (0x10800000) maps the spare partition, which is read back through the
+  uncached alias.
+* `fwflash_retire()`, `fwflash_previous()` and `fwflash_restore()` keep
+  and bring back the previous image. `hal_firmware_confirm()` returns true
+  after any flash-update boot that is now permanent (a bought trial, or a
+  switch back, which isn't TBYB any more because it was bought before),
+  and the app then retires the other partition (`fwu_keep_previous()`).
+  Images restored this way don't need to be bought again.
+* **⚠ verify on hardware:** the trial and its rollback (an image that
+  never confirms), the buy, retiring and restoring, and BTstack pairings
+  surviving a switch from A to B.
 
 ## Power, sleep and battery
 
@@ -401,6 +526,18 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
   FAT32** disk images;
 * Settings → Update Firmware (`fw.script`): waiting, cancelling,
   connecting a computer, and picotool's bootloader and restart requests;
+* firmware update over Wi-Fi (`fwup.script`, with UF2s from
+  `tools/make_test_uf2.py`): RP2040, non-riPod and truncated files are
+  refused with their reasons; a good one (with an E10 block, a gap, and
+  its identity string split across two blocks) is accepted, the question
+  appears, MENU cancels, then SELECT installs. The simulator keeps both
+  partitions and the stash in a file (`SIM_FLASH`), so consecutive runs
+  act as restarts. The test then installs a second image, checks that the
+  first is kept, switches back and forward through Settings → Previous
+  Firmware (`fwprev.script`), comparing CRC-32s with the original images
+  each time, and runs an update whose trial fails (`SIM_TRIAL_FAIL=1`).
+  A board without a partition table (`SIM_NO_PT=1`) refuses firmware.
+  The real `ripod.uf2` also passes the simulator's check;
 * the Bluetooth menu (on, search, connect, disconnect) against two
   simulated headsets (`bt.script`); the simulator always reports a radio;
 * the splash screen read from `splash.txt`, at startup and wake (the
@@ -505,6 +642,7 @@ PSRAM is not used yet; it is the obvious place for bigger stream buffers.
 | Library scan (only while playback is stopped) | 128 KB sort chunk + ≈20 KB |
 | lwIP: receive pool, heap, connections | ≈30 KB |
 | Wi-Fi Sync buffers (heap, only while it runs) | ≈26 KB |
+| Firmware install (heap, only while it runs) | 4 KB sector + 0.5 KB block |
 | FatFs, label cache, misc | ≈20 KB |
 
 ## UI behaviour (click wheel)

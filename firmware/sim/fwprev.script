@@ -1,0 +1,15 @@
+# Settings > Previous Firmware: MENU cancels, then SELECT switches back.
+wait 3500
+scroll 3
+click select
+scroll 8
+shot fwprev1_settings
+click select
+wait 200
+shot fwprev2_ask
+click menu
+wait 200
+click select
+wait 200
+click select
+wait 500

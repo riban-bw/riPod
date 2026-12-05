@@ -194,12 +194,18 @@ static void __attribute__((noreturn)) sleep_until_wheel(void)
 /* Restart into the bootrom's USB bootloader (the RP2350 drive and
  * PICOBOOT), or into the firmware. The reset puts every pin back to its
  * default, which turns the peripheral rail and the backlight off. */
-void hal_reboot(bool bootloader)
+/* Stops the audio core and the radio before any restart. */
+void hal_reboot_prepare(void)
 {
     hal_audio_amp(false);
     multicore_reset_core1();
     audio_shutdown();
     if (bt_radio_ok()) cyw43_arch_deinit();
+}
+
+void hal_reboot(bool bootloader)
+{
+    hal_reboot_prepare();
     printf("reboot%s\n", bootloader ? " to the USB bootloader" : "");
     uart_tx_wait_blocking(uart0);
     if (bootloader) rom_reset_usb_boot_extra(-1, usb_reset_disable_mask(), false);

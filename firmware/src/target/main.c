@@ -70,6 +70,7 @@ static bool usb_host_within(uint32_t ms)
 static void __attribute__((noreturn)) core0_main(void)
 {
     board_init();
+    fwflash_init();               /* XIP windows: before BTstack reads flash */
     stdio_uart_init_full(uart0, 115200, PIN_UART_TX, PIN_UART_RX);
     printf("\n" FW_NAME " boot\n");
 

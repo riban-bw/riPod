@@ -67,6 +67,57 @@ for want in "Browse 'Hits' from 7: 7 of 14" "GET redirect" "Lossless.flac from [
 done
 echo "paged browse, redirect and byte-range seek seen by the server"
 
+echo "== firmware update over Wi-Fi: refusals, install, keep the previous, switch back"
+read CRC CRC_BASE < <(../tools/make_test_uf2.py "$W/card/fw")
+cp "$W/card/.ripod/settings.bin" "$W/settings.keep"
+printf 'Cafe Free\n' > "$W/card/wifi.txt"
+export SIM_FLASH="$W/flash.bin"
+rm -f "$SIM_FLASH"
+printf 'wait 3500\nshot after\n' > "$W/after.script"
+fwrun() {   # <name> <script> [env...]: run, keep the log, fail on FAIL
+    local name=$1 script=$2; shift 2
+    env "$@" ./build/ipodsim "$W/card" "$script" "$W/$name" > "$W/$name.log" || { cat "$W/$name.log"; exit 1; }
+    grep -E "PUT /firmware|firmware:" "$W/$name.log" | sed "s/^/  $name: /"
+    if grep -q FAIL "$W/$name.log"; then cat "$W/$name.log"; exit 1; fi
+}
+want() { grep -q "$2" "$W/$1.log" || { echo "FAIL: $1: no '$2'"; exit 1; }; }
+# 9.9.9 into B (after refusals and a cancel), then restart: nothing to keep yet.
+fwrun fwup fwup.script
+want fwup "partition B, .* crc32 $CRC"
+[ -e "$W/card/.ripod/update.txt" ] && [ ! -e "$W/card/.ripod/update.uf2" ] || { echo "FAIL: update files"; exit 1; }
+fwrun fw_r1 "$W/after.script"
+want fw_r1 "started from partition B (flash update"
+[ ! -e "$W/card/.ripod/update.txt" ] || { echo "FAIL: marker kept after the restart"; exit 1; }
+# 1.0.0 into A, restart: 9.9.9 in B is kept as the previous firmware.
+cp "$W/card/fw/base.uf2" "$W/card/fw/next.uf2"
+fwrun fw_base fwnext.script
+want fw_base "partition A, .* crc32 $CRC_BASE"
+fwrun fw_r2 "$W/after.script"
+want fw_r2 "previous image 9.9.9 retired"
+# Settings > Previous Firmware: back to B, byte for byte; 1.0.0 is kept.
+fwrun fw_prev fwprev.script
+want fw_prev "previous image 9.9.9 restored"
+want fw_prev "partition B, .* crc32 $CRC"
+fwrun fw_r3 "$W/after.script"
+want fw_r3 "previous image 1.0.0 retired"
+# ...and forward again.
+fwrun fw_prev2 fwprev.script
+want fw_prev2 "partition A, .* crc32 $CRC_BASE"
+fwrun fw_r4 "$W/after.script"
+want fw_r4 "previous image 9.9.9 retired"
+# An update that never starts: the bootrom stays on A, "Not updated".
+cp "$W/card/fw/good.uf2" "$W/card/fw/next.uf2"
+fwrun fw_bad fwnext.script
+fwrun fw_r5 "$W/after.script" SIM_TRIAL_FAIL=1
+want fw_r5 "the new image didn't start"
+# A board without the partition table refuses firmware.
+printf 'wait 1500\nscroll 3\nclick select\nscroll 7\nclick select\nscroll 1\nclick select\nput fw/good.uf2 /firmware 400\n' > "$W/nopt.script"
+fwrun nopt "$W/nopt.script" SIM_NO_PT=1
+want nopt "Load pt.uf2"
+unset SIM_FLASH
+rm -rf "$W/card/wifi.txt" "$W/card/fw" "$W/flash.bin"
+cp "$W/settings.keep" "$W/card/.ripod/settings.bin"
+
 echo "== external merge sort with 4-record runs == in-RAM sort"
 make -s clean >/dev/null; make -s -j8 EXTRA=-DLIB_SORT_CHUNK=4
 rm -rf "$W/card/.ripod"

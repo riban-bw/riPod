@@ -125,6 +125,29 @@ void      net_close(net_conn *c);
 void      net_ssdp(const char *msg, uint32_t ms,
                    void (*found)(const char *reply, int len, void *arg), void *arg);
 
+/* ---- Firmware updates over Wi-Fi (fwupdate.c) --------------------------
+ * The target writes the partition that isn't running (src/target/
+ * fwflash.c); the simulator keeps it in memory. UI context only.       */
+#define FWFLASH_SECTOR 4096
+uint32_t fwflash_capacity(void);      /* bytes the spare partition holds; 0
+                                         without a partition table (pt.uf2) */
+bool     fwflash_write(uint32_t offset, const uint8_t *sector);
+                                      /* erase + program FWFLASH_SECTOR bytes
+                                         at offset into the spare partition */
+bool     fwflash_read(uint32_t offset, void *buf, int len);
+void     fwflash_boot(void);          /* restart into it, on trial; the
+                                         target never returns              */
+bool     hal_firmware_confirm(void);  /* once the player is up: true if this
+                                         start followed an update or a switch
+                                         (fwflash_boot), now made permanent */
+/* The previous firmware, kept in the spare partition. Retiring it makes it
+ * unbootable but restorable (its first sector is stashed, then erased);
+ * restoring it and calling fwflash_boot() switches back to it. Writing
+ * sector 0 of the spare partition forgets it.                          */
+bool     fwflash_retire(const char *version);
+bool     fwflash_previous(char *version, int n);  /* true if restorable   */
+bool     fwflash_restore(void);
+
 /* ---- USB disk mode (target only; the simulator reports no host) ---- */
 bool usb_host_connected(void);          /* enumerated by a computer           */
 void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */

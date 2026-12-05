@@ -39,7 +39,8 @@ set(TARGET_SRC
     src/target/usb_msc.c
     src/target/usb_descriptors.c
     src/target/bt_a2dp.c
-    src/target/wifi.c)
+    src/target/wifi.c
+    src/target/fwflash.c)
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c
@@ -58,7 +59,10 @@ target_include_directories(ripod PRIVATE
 
 # Core 0's 16 KB stack is set up in main.c (the linker script's 4 KB
 # scratch bank is too small), core 1's 48 KB stack in main.c too.
-target_compile_definitions(ripod PRIVATE HAVE_ALLOCA_H=1)
+target_compile_definitions(ripod PRIVATE HAVE_ALLOCA_H=1
+    # Every image is "try before you buy": after an update the bootrom runs
+    # it once on trial, and it must confirm itself (src/target/fwflash.c).
+    PICO_CRT0_IMAGE_TYPE_TBYB=1)
 
 target_compile_options(ripod PRIVATE -O2 -Wall -Wno-unused-parameter)
 set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} src/core/codec_impl.c
@@ -67,7 +71,7 @@ set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} src/core/codec_impl.c
 target_link_libraries(ripod
     pico_stdlib pico_multicore pico_flash
     hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc
-    hardware_clocks hardware_powman
+    hardware_clocks hardware_powman hardware_xip_cache boot_uf2_headers
     tinyusb_device
     pico_cyw43_arch_lwip_threadsafe_background  # Bluetooth + Wi-Fi (lwIP), background context
     pico_lwip_mdns
@@ -76,3 +80,14 @@ target_link_libraries(ripod
 pico_enable_stdio_uart(ripod 1)
 pico_enable_stdio_usb(ripod 0)
 pico_add_extra_outputs(ripod)
+
+# The partition table (two 4 MB firmware partitions, A and B), as pt.uf2.
+# Loaded once over USB before ripod.uf2; it lets the firmware update itself
+# over Wi-Fi (docs/FIRMWARE.md, "Updating the firmware").
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/pt.uf2
+    COMMAND picotool partition create ${CMAKE_CURRENT_LIST_DIR}/pt.json
+            ${CMAKE_CURRENT_BINARY_DIR}/pt.uf2
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/pt.json
+    COMMENT "Partition table pt.uf2")
+add_custom_target(ripod_pt ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/pt.uf2)
+add_dependencies(ripod_pt ripod)      # ripod's outputs find picotool first

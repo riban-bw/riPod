@@ -125,12 +125,13 @@ unconnected.
 
 ### 5.1 The controller board
 
-* Flash new firmware over USB-C, with the case closed: Settings →
-  Update Firmware, MENU + SELECT held at wake-up, or picotool
-  (FIRMWARE.md, "Updating the firmware"). For the very first flash, or to
-  recover from firmware that crashes at startup, hold **BOOT** and switch
-  the board off and on with its **POWER** button (or tap RESET), then
-  copy `ripod.uf2` to the drive that appears.
+* Flash new firmware with the case closed: over USB-C (Settings →
+  Update Firmware, MENU + SELECT held at wake-up, or picotool) or over
+  Wi-Fi from Wi-Fi Sync's page (FIRMWARE.md, "Updating the firmware").
+  For the very first flash, or to recover from firmware that crashes at
+  startup, hold **BOOT** and switch the board off and on with its
+  **POWER** button (or tap RESET), then copy `pt.uf2` and then
+  `ripod.uf2` to the drive that appears (`pt.uf2` only the first time).
 * **Cut the power-LED trace** on the back of the board (marked with an LED
   symbol). The white LED runs from 3V3 through 2 kΩ and would draw about
   0.25 mA all the time, including while the player sleeps.
@@ -548,14 +549,15 @@ from USB-C and the battery.
 
 | Step | Check |
 |---|---|
-| 1. **UART banner** | Flash `ripod.uf2`. "riPod boot" appears on GP0 at 115200. |
+| 1. **UART banner** | Copy `pt.uf2`, then `ripod.uf2`. "riPod boot" appears on GP0 at 115200, then "new firmware bought". `picotool info -a` shows the partition table and partition A in use. |
 | 2. **Display** | White boot screen, then the splash, then "No card" or the menu. If the image is mirrored or rotated, adjust `LCD_MADCTL`. |
 | 3. **SD** | Insert a card formatted exFAT or FAT32 with music. "Updating Library" runs, then the menu appears. |
 | 4. **Wheel** | Build with `-DWHEEL_DEBUG=1` and check the packet words on the UART. Fix the edge or scroll direction with `WHEEL_SAMPLE_FALLING` or `WHEEL_INVERT`. |
 | 5. **Audio** | Play a song. Silence: check that GP21 (XSMT) goes high while playing, that SCK is tied to GND, and the BCK/DIN/LCK wiring. Left and right swapped means the BCLK/LRCK order is wrong. Distortion at high volume: adjust the divider (§5.4). Also try an 8 kHz file (`DAC_MIN_FS`). |
 | 6. **USB disk mode** | Plug into a computer. "Disk Mode" appears and the card mounts. |
 | 7. **Bluetooth** | Settings → Bluetooth → Search, then connect a headset. |
-| 8. **Sleep** | Hold ▶❙❙ for 2 s. The screen goes off. Touch the wheel: the player boots and resumes. Measure the sleep current with the battery in series with a meter. |
+| 8. **Wi-Fi update** | Bump `FW_VERSION`, build, and send `ripod.uf2` from Wi-Fi Sync's page. Install it: the player restarts into partition B and says "Updated", with the old version kept. A paired headset still reconnects. Settings → Previous Firmware goes back to partition A, and again forward to B; power-cycle after each to check the choice sticks. Then send a build that hangs before the splash ends (for example `for(;;);` in `app_init`): after about 16 s it should come back to the previous version and say "Not updated". |
+| 9. **Sleep** | Hold ▶❙❙ for 2 s. The screen goes off. Touch the wheel: the player boots and resumes. Measure the sleep current with the battery in series with a meter. |
 
 ## 10. Power budget (estimates, to be measured)
 

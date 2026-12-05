@@ -5,6 +5,7 @@
 #include <string.h>
 #include "config.h"
 #include "dlna.h"
+#include "fwupdate.h"
 #include "gfx.h"
 #include "hal.h"
 #include "input.h"
@@ -23,9 +24,14 @@ static bool     mounted;
 static bool     fw_wait;          /* Update Firmware: waiting for a computer */
 static uint32_t fw_wait_at;
 static bool     wifi_mode;        /* Wi-Fi Sync screen */
+enum { FWU_ASK_NONE, FWU_ASK_INSTALL, FWU_ASK_SWITCH };
+static int      fwu_ask;          /* "Install firmware?" / "Go back?" screen */
+static fwu_info_t fwu_info;
 static uint32_t wifi_shown;       /* what the Wi-Fi Sync screen shows */
 static int      wired_vol = -1;   /* volume to restore when a headset with
                                      its own (absolute) volume goes away */
+
+static void fwu_after_restart(void);
 
 static void backlight(bool on)
 {
@@ -239,6 +245,7 @@ void app_init(void)
     lcd_backlight(settings.brightness);
     bool have_lib = mounted && lib_load();
     splash_wait(splash_at);
+    fwu_after_restart();               /* early: a trial image must confirm */
     if (!mounted) {
         ui_message(FW_NAME, "No card", "Insert a FAT32/exFAT microSD card");
         return;
@@ -314,7 +321,8 @@ void app_firmware_update(void)
     fw_wait = true;
     fw_wait_at = hal_millis();
     backlight(true);
-    ui_message("Firmware Update", "Connect to a computer", "Press MENU to cancel");
+    ui_message3("Firmware Update", "Connect to a computer", "Press MENU to cancel",
+                "Or send ripod.uf2 with Wi-Fi Sync");
 }
 
 static void fw_wait_poll(uint32_t now)
@@ -331,6 +339,185 @@ static void fw_wait_poll(uint32_t now)
         if (mounted) ui_invalidate();
         else ui_message(FW_NAME, "No card", "Insert a FAT32/exFAT microSD card");
     }
+}
+
+/* ---- Firmware update over Wi-Fi --------------------------------------
+ * Wi-Fi Sync's page leaves a checked ripod.uf2 at FWU_FILE (websync.c).
+ * Leaving Wi-Fi Sync asks whether to install it. Installing writes the
+ * spare flash partition, checks it, and restarts into it on trial; the
+ * old firmware stays until the new one has started (hal_firmware_confirm
+ * at startup). FWU_MARK tells the next start what was meant to happen. */
+
+static bool file_exists(const char *path)
+{
+    vfs_file *f = vfs_open(path, VFS_READ);
+    if (f) vfs_close(f);
+    return f != NULL;
+}
+
+static void fwu_progress(const char *phase, uint32_t done, uint32_t total)
+{
+    static uint32_t last;
+    uint32_t t = hal_millis();
+    if (t - last < 200 && done != total) return;
+    last = t;
+    char b[48];
+    snprintf(b, sizeof b, "%lu%%", (unsigned long)(total ? (uint64_t)done * 100 / total : 0));
+    ui_message3("Firmware Update", phase, b, "Don't switch the riPod off");
+}
+
+static void fwu_offer(void)
+{
+    const char *why;
+    if (!fwu_check(FWU_FILE, &fwu_info, &why)) {
+        vfs_remove(FWU_FILE);
+        ui_message3("Firmware Update", "Can't install it", why, NULL);
+        hal_delay_ms(3000);
+        ui_invalidate();
+        return;
+    }
+    char l1[48], l2[64];
+    snprintf(l1, sizeof l1, "Install riPod %s?", fwu_info.version);
+    snprintf(l2, sizeof l2, "Now running %s, which is kept.", fwu_running_version());
+    ui_message3("Firmware Update", l1, l2, "SELECT installs, MENU cancels");
+    fwu_ask = FWU_ASK_INSTALL;
+    last_input = hal_millis();
+}
+
+/* Settings > Previous Firmware. */
+void app_previous_firmware(void)
+{
+    const char *prev = fwu_previous();
+    if (!prev) return;
+    char l1[48], l2[64];
+    snprintf(l1, sizeof l1, "Go back to riPod %s?", prev);
+    snprintf(l2, sizeof l2, "%s is kept: you can switch again.", fwu_running_version());
+    backlight(true);
+    ui_message3("Previous Firmware", l1, l2, "SELECT switches, MENU cancels");
+    fwu_ask = FWU_ASK_SWITCH;
+    last_input = hal_millis();
+}
+
+/* Everything off before flash is written, and back on if it isn't used. */
+static void fwu_quiet(void)
+{
+    app_save_resume();
+    player_shutdown();
+    ui_lib_close();
+    if (bt_available()) bt_enable(false);
+    if (wifi_available()) wifi_enable(false);
+}
+
+static void fwu_resume(void)
+{
+    ui_lib_reopen();
+    restore();
+    bt_start();
+    wifi_start_saved();
+}
+
+/* Notes what is meant to happen, then restarts into the spare partition. */
+static void fwu_restart(const char *kind, const char *version)
+{
+    char m[40];
+    snprintf(m, sizeof m, "%s %s", kind, version);
+    vfs_file *f = vfs_open(FWU_MARK, VFS_WRITE);
+    if (f) { vfs_write(f, m, (int)strlen(m)); vfs_close(f); }
+    ui_message3(kind[0] == 's' ? "Previous Firmware" : "Firmware Update", "Restarting",
+                version, NULL);
+    hal_delay_ms(800);
+    fwflash_boot();                          /* the target stops here */
+    /* Simulator: carry on as if restarted into the same firmware. */
+    fwu_resume();
+    ui_invalidate();
+}
+
+static void fwu_install_now(void)
+{
+    const char *why = NULL;
+    if (!hal_usb_present() && hal_battery_mv() < FWU_MIN_MV) {
+        why = "Charge the battery first";
+    } else {
+        fwu_quiet();
+        if (fwu_install(FWU_FILE, &fwu_info, fwu_progress, &why)) {
+            vfs_remove(FWU_FILE);
+            fwu_restart("update", fwu_info.version);
+            return;
+        }
+        fwu_refresh_previous();              /* probably gone now */
+        fwu_resume();
+    }
+    vfs_remove(FWU_FILE);
+    ui_message3("Firmware Update", "Not installed", why, "The firmware is unchanged");
+    hal_delay_ms(3000);
+    ui_invalidate();
+}
+
+static void fwu_switch_now(void)
+{
+    char v[24];
+    snprintf(v, sizeof v, "%s", fwu_previous() ? fwu_previous() : "");
+    fwu_quiet();
+    if (v[0] && fwflash_restore()) {
+        fwu_restart("switch", v);
+        return;
+    }
+    fwu_resume();
+    fwu_refresh_previous();
+    ui_message3("Previous Firmware", "Can't switch", "The previous firmware can't be restored",
+                "The firmware is unchanged");
+    hal_delay_ms(3000);
+    ui_invalidate();
+}
+
+static void fwu_poll(uint32_t now)
+{
+    wheel_raw_t r;
+    uint8_t pressed = 0;
+    while (wheel_poll(&r)) pressed |= r.buttons;
+    int mode = fwu_ask;
+    if (pressed & BTN_SELECT) {
+        fwu_ask = FWU_ASK_NONE;
+        if (mode == FWU_ASK_INSTALL) fwu_install_now();
+        else fwu_switch_now();
+    } else if ((pressed & BTN_MENU) || now - last_input > FWU_ASK_MS) {
+        fwu_ask = FWU_ASK_NONE;
+        if (mode == FWU_ASK_INSTALL) vfs_remove(FWU_FILE);
+        input_reset();
+        last_input = now;
+        ui_invalidate();
+    }
+}
+
+/* At startup: make a new firmware permanent, keep the one it replaced, and
+ * say how an update or switch went. */
+static void fwu_after_restart(void)
+{
+    bool started = hal_firmware_confirm();
+    if (started) fwu_keep_previous();
+    else fwu_refresh_previous();
+    if (!mounted) return;
+    char m[40] = "";
+    vfs_file *f = vfs_open(FWU_MARK, VFS_READ);
+    if (!f) return;
+    int n = vfs_read(f, m, sizeof m - 1);
+    vfs_close(f);
+    vfs_remove(FWU_MARK);
+    m[n > 0 ? n : 0] = 0;
+    bool sw = !strncmp(m, "switch ", 7);
+    const char *want = strchr(m, ' ') ? strchr(m, ' ') + 1 : m;
+    const char *title = sw ? "Previous Firmware" : "Firmware Update";
+    char l2[64], l3[64] = "";
+    if (started) {
+        snprintf(l2, sizeof l2, "Now running riPod %s", fwu_running_version());
+        if (fwu_previous())
+            snprintf(l3, sizeof l3, "%s kept: Settings > Previous Firmware", fwu_previous());
+        ui_message3(title, sw ? "Switched" : "Updated", l2, l3[0] ? l3 : NULL);
+    } else {
+        snprintf(l2, sizeof l2, "riPod %s didn't start. Still %s.", want, fwu_running_version());
+        ui_message3(title, sw ? "Not switched" : "Not updated", l2, "Your settings are unchanged");
+    }
+    hal_delay_ms(2500);
 }
 
 /* ---- Wi-Fi Sync ---------------------------------------------------------
@@ -365,6 +552,8 @@ static void wifi_sync_leave(void)
     }
     ui_lib_reopen();
     restore();
+    if (file_exists(FWU_FILE)) fwu_offer();    /* after the rescan: the new
+                                                 firmware won't redo it */
 }
 
 static void wifi_poll(uint32_t now)
@@ -396,6 +585,8 @@ static void wifi_poll(uint32_t now)
         snprintf(l2, sizeof l2, "or http://%s", ip);
         if (st.receiving)
             snprintf(l3, sizeof l3, "Receiving %s", st.current);
+        else if (st.firmware[0])
+            snprintf(l3, sizeof l3, "riPod %s received. MENU to install.", st.firmware);
         else if (st.failed)
             snprintf(l3, sizeof l3, "%d received, %d failed. MENU when done.",
                      st.files, st.failed);
@@ -454,6 +645,7 @@ void app_tick(void)
 {
     uint32_t now = hal_millis();
     if (wifi_available()) wifi_task();
+    if (fwu_ask) { usb_task(); fwu_poll(now); return; }
     if (wifi_mode) {                    /* no Disk Mode meanwhile */
         usb_task();
         wifi_poll(now);
@@ -504,7 +696,7 @@ void app_tick(void)
             continue;
         }
         ui_event(&e);
-        if (fw_wait || wifi_mode) return;   /* took over the screen */
+        if (fw_wait || wifi_mode || fwu_ask) return;   /* took over the screen */
     }
     if (sleeping) return;
 
