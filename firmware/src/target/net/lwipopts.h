@@ -1,5 +1,5 @@
-/* lwIP settings for Wi-Fi Sync (src/target/wifi_sync.c): NO_SYS, raw TCP
- * API, DHCP and mDNS, run from the CYW43 background context. Based on the
+/* lwIP settings for Wi-Fi (src/target/wifi.c): NO_SYS, raw TCP and UDP
+ * APIs, DHCP, DNS and mDNS, run from the CYW43 background context. Based on the
  * Pico examples' lwipopts_examples_common.h. */
 #pragma once
 
@@ -11,7 +11,7 @@
 #define MEM_SIZE                    6000
 #define MEMP_NUM_TCP_SEG            32
 #define MEMP_NUM_ARP_QUEUE          10
-#define MEMP_NUM_TCP_PCB            6
+#define MEMP_NUM_TCP_PCB            8     /* 4 Wi-Fi Sync + DLNA clients */
 #define MEMP_NUM_UDP_PCB            6
 #define MEMP_NUM_SYS_TIMEOUT        (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 8)
 #define PBUF_POOL_SIZE              12

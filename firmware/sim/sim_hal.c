@@ -2,7 +2,13 @@
  * scripted click-wheel input, audio written to a WAV file, screenshots as
  * PPM. Single-threaded: the "audio core" runs inside sim_step(). */
 #include "sim.h"
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,32 +115,164 @@ bool usb_disk_ejected(void) { return false; }
 bool usb_disk_written(void) { return false; }
 void usb_task(void) {}
 
-/* ---------------- Wi-Fi (simulated network) ----------------
- * Joining takes 1 s. A network named "nonet" isn't found, and the password
- * "wrong" is refused. Scripts play the browser (sim_main.c: get, upload),
- * calling websync directly, so wifi_task() has nothing to do. */
+/* ---------------- Wi-Fi (simulated radio) ----------------
+ * A scan takes 2 s and finds three networks. "Home Network" takes the
+ * password "abba1234", "Neighbour" takes "letmein1", "Cafe Free" is open;
+ * any other password is refused. Joining takes 1 s. Scripts play the
+ * browser for Wi-Fi Sync (sim_main.c: get, upload), calling websync
+ * directly, so wifi_task() has nothing to do.
+ *
+ * net_* use real sockets, so DLNA can be tested against a local server
+ * (fake_dlna.py). SSDP's multicast is sent instead to the address in the
+ * SIM_SSDP environment variable ("127.0.0.1:19000"). */
+static const struct { const char *ssid, *pass; int rssi; } sim_nets[] = {
+    { "Home Network", "abba1234", -48 },
+    { "Cafe Free", "", -67 },
+    { "Neighbour", "letmein1", -80 },
+};
 static wifi_state_t wifi_st = WIFI_OFF;
-static uint32_t     wifi_ready_at;
+static uint32_t     wifi_ready_at, scan_done_at;
+static bool         scanned;
 bool wifi_available(void) { return true; }
-void wifi_start(const char *ssid, const char *pass)
+void wifi_enable(bool on)
 {
+    if (on == (wifi_st != WIFI_OFF)) return;
+    printf("[sim] wifi: %s\n", on ? "on" : "off");
+    wifi_st = on ? WIFI_IDLE : WIFI_OFF;
+    scanned = false;
+    scan_done_at = 0;
+}
+void wifi_scan(void)
+{
+    if (wifi_st == WIFI_OFF || wifi_scanning()) return;
+    scanned = false;
+    scan_done_at = hal_millis() + 2000;
+}
+bool wifi_scanning(void)
+{
+    if (scan_done_at && hal_millis() >= scan_done_at) { scan_done_at = 0; scanned = true; }
+    return scan_done_at != 0;
+}
+int wifi_network_count(void)
+{
+    wifi_scanning();
+    return wifi_st != WIFI_OFF && scanned ? (int)(sizeof sim_nets / sizeof sim_nets[0]) : 0;
+}
+bool wifi_network(int i, char *ssid, int n, int *rssi, bool *secure)
+{
+    if (i < 0 || i >= wifi_network_count()) return false;
+    snprintf(ssid, (size_t)n, "%s", sim_nets[i].ssid);
+    if (rssi) *rssi = sim_nets[i].rssi;
+    if (secure) *secure = sim_nets[i].pass[0] != 0;
+    return true;
+}
+void wifi_join(const char *ssid, const char *pass)
+{
+    if (wifi_st == WIFI_OFF) return;
     printf("[sim] wifi: joining %s\n", ssid);
     wifi_ready_at = hal_millis() + 1000;
-    wifi_st = !strcmp(ssid, "nonet") ? WIFI_NO_NET
-            : !strcmp(pass, "wrong") ? WIFI_BAD_PASS : WIFI_JOINING;
+    wifi_st = WIFI_NO_NET;
+    for (size_t i = 0; i < sizeof sim_nets / sizeof sim_nets[0]; i++)
+        if (!strcmp(ssid, sim_nets[i].ssid))
+            wifi_st = strcmp(pass, sim_nets[i].pass) ? WIFI_BAD_PASS : WIFI_JOINING;
 }
-void wifi_stop(void)
+void wifi_leave(void)
 {
-    if (wifi_st != WIFI_OFF) printf("[sim] wifi: off\n");
-    wifi_st = WIFI_OFF;
+    if (wifi_st == WIFI_OFF || wifi_st == WIFI_IDLE) return;
+    printf("[sim] wifi: left the network\n");
+    wifi_st = WIFI_IDLE;
 }
 wifi_state_t wifi_state(void)
 {
     if (wifi_st == WIFI_JOINING && hal_millis() >= wifi_ready_at) wifi_st = WIFI_READY;
     return wifi_st;
 }
-void wifi_address(char *buf, int n) { snprintf(buf, (size_t)n, "192.168.1.50"); }
+void wifi_address(char *buf, int n)
+{
+    snprintf(buf, (size_t)n, "%s", wifi_state() == WIFI_READY ? "192.168.1.50" : "");
+}
+void wifi_serve(bool on) { printf("[sim] wifi: web server %s\n", on ? "on" : "off"); }
 void wifi_task(void) {}
+
+struct net_conn { int fd; };
+
+net_conn *net_connect(const char *host, uint16_t port, int rx_buffer)
+{
+    (void)rx_buffer;
+    if (wifi_state() != WIFI_READY) return NULL;
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai;
+    char ps[8];
+    snprintf(ps, sizeof ps, "%u", port);
+    if (getaddrinfo(host, ps, &hints, &ai)) return NULL;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0 || connect(fd, ai->ai_addr, ai->ai_addrlen)) {
+        freeaddrinfo(ai);
+        if (fd >= 0) close(fd);
+        return NULL;
+    }
+    freeaddrinfo(ai);
+    net_conn *c = malloc(sizeof *c);
+    c->fd = fd;
+    return c;
+}
+
+bool net_write(net_conn *c, const void *data, int len)
+{
+    const char *d = data;
+    while (len > 0) {
+        ssize_t r = send(c->fd, d, (size_t)len, MSG_NOSIGNAL);
+        if (r <= 0) return false;
+        d += r;
+        len -= (int)r;
+    }
+    return true;
+}
+
+int net_read(net_conn *c, void *buf, int len, uint32_t timeout_ms)
+{
+    struct pollfd p = { .fd = c->fd, .events = POLLIN };
+    if (poll(&p, 1, (int)timeout_ms) <= 0) return -1;
+    ssize_t r = recv(c->fd, buf, (size_t)len, 0);
+    return r < 0 ? -1 : (int)r;
+}
+
+void net_close(net_conn *c)
+{
+    if (!c) return;
+    close(c->fd);
+    free(c);
+}
+
+void net_ssdp(const char *msg, uint32_t ms,
+              void (*found)(const char *reply, int len, void *arg), void *arg)
+{
+    const char *target = getenv("SIM_SSDP");
+    char host[64];
+    unsigned port;
+    if (wifi_state() != WIFI_READY || !target || sscanf(target, "%63[^:]:%u", host, &port) != 2) return;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
+    inet_pton(AF_INET, host, &to.sin_addr);
+    sendto(fd, msg, strlen(msg), 0, (struct sockaddr *)&to, sizeof to);
+    printf("[sim] ssdp: M-SEARCH to %s\n", target);
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        long left = (long)ms - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) break;
+        struct pollfd p = { .fd = fd, .events = POLLIN };   /* quiet for 0.4 s: done */
+        if (poll(&p, 1, left < 400 ? (int)left : 400) <= 0) break;
+        char b[1024];
+        ssize_t r = recv(fd, b, sizeof b - 1, 0);
+        if (r <= 0) break;
+        b[r] = 0;
+        found(b, (int)r, arg);
+    }
+    close(fd);
+    hal_delay_ms(ms);                   /* the device would have waited */
+}
 
 /* ---------------- Bluetooth (simulated headsets) ----------------
  * Scanning finds two fake devices after 2 s; connecting takes 1 s. Audio

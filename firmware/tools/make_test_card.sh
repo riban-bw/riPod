@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Generates a small test "SD card" directory of Ogg Vorbis / WAV files that
-# exercises the tag parser: tagged, untagged (folder fallback), mono,
-# 48 kHz, compilation (Various Artists), 80 KB embedded cover art, WAV.
-# Requires: sox, oggenc (vorbis-tools).
+# Generates a small test "SD card" directory of Ogg Vorbis, WAV, MP3 and
+# FLAC files that exercises the tag parsers: tagged, untagged (folder
+# fallback), mono, 48 kHz, compilation (Various Artists), 80 KB embedded
+# cover art, WAV, ID3v2.4 and v2.3 (UTF-16), VBR MP3, FLAC.
+# Requires: sox, oggenc (vorbis-tools), ffmpeg (with libmp3lame).
 set -euo pipefail
 C=${1:?usage: make_test_card.sh <out_dir>}
 rm -rf "$C"; mkdir -p "$C/Music"
@@ -29,4 +30,17 @@ sox -n -r 44100 -c 2 -b 16 "$C/Music/Wav Band/Raw/01 Raw Wave.wav" synth 2 sine 
 for i in $(seq 1 14); do
   mk "Many/Hits/$(printf %02d "$i") Hit $i.ogg" Many Hits "Hit number $i" "$i" Pop $((300 + i * 20)) 1
 done
+# MP3 and FLAC (ffmpeg): CBR with ID3v2.4, mono VBR (Xing header) with a
+# UTF-16 ID3v2.3 tag, and a 48 kHz FLAC with Vorbis comments.
+mkf() { # path rate channels freq secs [ffmpeg args...]
+  local p="$C/Music/$1"; mkdir -p "$(dirname "$p")"
+  sox -n -r "$2" -c "$3" -b 16 "$TMP/f.wav" synth "$5" sine "$4" vol 0.3
+  ffmpeg -nostdin -loglevel error -y -i "$TMP/f.wav" "${@:6}" "$p"
+}
+mkf "Formats/Mixed/01 CBR.mp3" 44100 2 450 3 -c:a libmp3lame -b:a 128k -id3v2_version 4 \
+    -metadata title="MP3 Song" -metadata artist=Formats -metadata album=Mixed -metadata track=1 -metadata genre=Test
+mkf "Formats/Mixed/02 VBR.mp3" 22050 1 520 3 -c:a libmp3lame -q:a 5 -id3v2_version 3 \
+    -metadata title="Café Mono" -metadata artist=Formats -metadata album=Mixed -metadata track=2 -metadata genre=Test
+mkf "Formats/Mixed/03 Lossless.flac" 48000 2 610 3 -c:a flac \
+    -metadata title="FLAC Song" -metadata artist=Formats -metadata album=Mixed -metadata track=3 -metadata genre=Test
 echo "test card: $(find "$C" -type f | wc -l) files in $C"

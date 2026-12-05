@@ -1,12 +1,13 @@
-/* Lightweight metadata readers. These never allocate: Vorbis comment
- * headers can hold megabytes of embedded cover art, so the parser streams
- * the comment packet and only keeps the first bytes of each field. */
+/* Lightweight metadata readers: Vorbis comments, RIFF INFO, FLAC and ID3.
+ * These never allocate: tags can hold megabytes of embedded cover art, so
+ * the parsers stream them and only keep the first bytes of each field. */
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include "codec.h"
 #include "library.h"
+#include "stream.h"
 
 /* ---- buffered byte reader ---- */
 typedef struct {
@@ -259,6 +260,203 @@ static bool read_wav(vfs_file *f, track_t *t)
     return rate != 0;
 }
 
+/* ---- FLAC: STREAMINFO and VORBIS_COMMENT blocks ---- */
+static uint32_t rd_le32(brd_t *r, bool *ok)
+{
+    uint8_t b[4];
+    if (!brd_read(r, b, 4)) { *ok = false; return 0; }
+    return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static bool read_flac(vfs_file *f, track_t *t)
+{
+    brd_t r = { .f = f };
+    uint8_t h[4];
+    if (!brd_read(&r, h, 4) || memcmp(h, "fLaC", 4)) return false;
+    bool last = false, have_info = false;
+    while (!last) {
+        uint8_t bh[4];
+        if (!brd_read(&r, bh, 4)) break;
+        last = bh[0] & 0x80;
+        uint32_t len = (uint32_t)bh[1] << 16 | bh[2] << 8 | bh[3];
+        int type = bh[0] & 0x7F;
+        if (type == 0 && len >= 18) {                       /* STREAMINFO */
+            uint8_t si[18];
+            if (!brd_read(&r, si, 18)) return false;
+            uint32_t rate = (uint32_t)si[10] << 12 | si[11] << 4 | si[12] >> 4;
+            uint64_t total = (uint64_t)(si[13] & 0x0F) << 32 |
+                             ((uint32_t)si[14] << 24 | si[15] << 16 | si[16] << 8 | si[17]);
+            if (rate) t->duration_ms = (uint32_t)(total * 1000 / rate);
+            have_info = rate != 0;
+            if (!brd_skip(&r, len - 18)) return have_info;
+        } else if (type == 4) {                             /* VORBIS_COMMENT */
+            bool ok = true;
+            uint32_t vlen = rd_le32(&r, &ok);
+            if (!ok || !brd_skip(&r, vlen)) return have_info;
+            uint32_t count = rd_le32(&r, &ok), used = 8 + vlen;
+            char field[160];
+            for (uint32_t i = 0; ok && i < count && i < 1000; i++) {
+                uint32_t fl = rd_le32(&r, &ok);
+                if (!ok) break;
+                uint32_t keep = fl < sizeof field - 1 ? fl : sizeof field - 1;
+                if (!brd_read(&r, (uint8_t *)field, (int)keep) || !brd_skip(&r, fl - keep)) { ok = false; break; }
+                field[keep] = 0;
+                used += 4 + fl;
+                char *eq = strchr(field, '=');
+                if (eq) { *eq = 0; set_tag(t, field, eq + 1); }
+            }
+            if (!ok || used > len || !brd_skip(&r, len - used)) return have_info;
+        } else if (!brd_skip(&r, len)) {
+            break;
+        }
+    }
+    return have_info;
+}
+
+/* ---- MP3: ID3v2 (2.2-2.4), else ID3v1; duration from the frames ---- */
+
+/* Appends code point u to out as UTF-8. */
+static size_t put_utf8(char *out, size_t o, size_t cap, uint32_t u)
+{
+    char b[4];
+    int n = u < 0x80 ? (b[0] = (char)u, 1)
+          : u < 0x800 ? (b[0] = (char)(0xC0 | u >> 6), b[1] = (char)(0x80 | (u & 0x3F)), 2)
+          : u < 0x10000 ? (b[0] = (char)(0xE0 | u >> 12), b[1] = (char)(0x80 | ((u >> 6) & 0x3F)),
+                           b[2] = (char)(0x80 | (u & 0x3F)), 3)
+          : (b[0] = (char)(0xF0 | u >> 18), b[1] = (char)(0x80 | ((u >> 12) & 0x3F)),
+             b[2] = (char)(0x80 | ((u >> 6) & 0x3F)), b[3] = (char)(0x80 | (u & 0x3F)), 4);
+    if (o + (size_t)n >= cap) return o;
+    memcpy(out + o, b, (size_t)n);
+    return o + (size_t)n;
+}
+
+/* An ID3 text frame (encoding byte first) to UTF-8; the first string only. */
+static void id3_text(const uint8_t *d, uint32_t n, char *out, size_t cap)
+{
+    size_t o = 0;
+    if (!n) { out[0] = 0; return; }
+    int enc = d[0];
+    d++; n--;
+    if (enc == 1 || enc == 2) {                         /* UTF-16 */
+        bool be = enc == 2;
+        if (n >= 2 && ((d[0] == 0xFF && d[1] == 0xFE) || (d[0] == 0xFE && d[1] == 0xFF))) {
+            be = d[0] == 0xFE;
+            d += 2; n -= 2;
+        }
+        for (uint32_t i = 0; i + 1 < n; i += 2) {
+            uint32_t u = be ? (uint32_t)(d[i] << 8 | d[i + 1]) : (uint32_t)(d[i + 1] << 8 | d[i]);
+            if (!u) break;
+            if (u >= 0xD800 && u < 0xDC00 && i + 3 < n) {
+                uint32_t lo = be ? (uint32_t)(d[i + 2] << 8 | d[i + 3]) : (uint32_t)(d[i + 3] << 8 | d[i + 2]);
+                u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                i += 2;
+            }
+            o = put_utf8(out, o, cap, u);
+        }
+    } else {
+        for (uint32_t i = 0; i < n && d[i]; i++)        /* 0: Latin-1, 3: UTF-8 */
+            o = enc == 3 ? (o + 1 < cap ? (out[o] = (char)d[i], o + 1) : o) : put_utf8(out, o, cap, d[i]);
+    }
+    out[o] = 0;
+}
+
+static bool read_id3v2(vfs_file *f, track_t *t)
+{
+    brd_t r = { .f = f };
+    uint8_t h[10];
+    if (!brd_read(&r, h, 10) || memcmp(h, "ID3", 3) || h[3] < 2 || h[3] > 4) return false;
+    int ver = h[3];
+    uint32_t size = (h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14 | (h[8] & 0x7F) << 7 | (h[9] & 0x7F);
+    uint32_t pos = 0;
+    if (h[5] & 0x40) {                                  /* extended header */
+        uint8_t e[4];
+        if (!brd_read(&r, e, 4)) return false;
+        uint32_t el = ver == 4
+            ? (uint32_t)((e[0] & 0x7F) << 21 | (e[1] & 0x7F) << 14 | (e[2] & 0x7F) << 7 | (e[3] & 0x7F)) - 4u
+            : (uint32_t)(e[0] << 24 | e[1] << 16 | e[2] << 8 | e[3]);
+        if (!brd_skip(&r, el)) return false;
+        pos = 4 + el;
+    }
+    static const char *const map[][3] = {               /* v2.3/4, v2.2, key */
+        { "TIT2", "TT2", "TITLE" }, { "TPE1", "TP1", "ARTIST" }, { "TALB", "TAL", "ALBUM" },
+        { "TPE2", "TP2", "ALBUMARTIST" }, { "TCON", "TCO", "GENRE" },
+        { "TRCK", "TRK", "TRACKNUMBER" }, { "TPOS", "TPA", "DISCNUMBER" },
+        { "TYER", "TYE", "DATE" }, { "TDRC", "", "DATE" },
+    };
+    int hl = ver == 2 ? 6 : 10;
+    while (pos + (uint32_t)hl <= size) {
+        uint8_t fh[10];
+        if (!brd_read(&r, fh, hl)) break;
+        pos += (uint32_t)hl;
+        if (!fh[0]) break;                              /* padding */
+        char id[5] = { 0 };
+        memcpy(id, fh, ver == 2 ? 3 : 4);
+        uint32_t fl = ver == 2 ? (uint32_t)(fh[3] << 16 | fh[4] << 8 | fh[5])
+                    : ver == 3 ? (uint32_t)(fh[4] << 24 | fh[5] << 16 | fh[6] << 8 | fh[7])
+                    : (uint32_t)((fh[4] & 0x7F) << 21 | (fh[5] & 0x7F) << 14 | (fh[6] & 0x7F) << 7 | (fh[7] & 0x7F));
+        if (fl > size - pos) break;
+        const char *key = NULL;
+        for (size_t m = 0; m < sizeof map / sizeof map[0]; m++)
+            if (!strcmp(id, map[m][ver == 2 ? 1 : 0])) key = map[m][2];
+        bool flagged = ver > 2 && (fh[9] & 0x0C);       /* compressed/encrypted */
+        if (key && !flagged) {
+            uint8_t d[200];
+            uint32_t keep = fl < sizeof d ? fl : sizeof d;
+            if (!brd_read(&r, d, (int)keep) || !brd_skip(&r, fl - keep)) break;
+            char v[160];
+            id3_text(d, keep, v, sizeof v);
+            const char *val = v;
+            if (!strcmp(key, "GENRE") && v[0] == '(') {  /* "(17)Rock" -> "Rock" */
+                const char *e = strchr(v, ')');
+                if (e && e[1]) val = e + 1;
+            }
+            set_tag(t, key, val);
+        } else if (!brd_skip(&r, fl)) {
+            break;
+        }
+        pos += fl;
+    }
+    return true;
+}
+
+static void read_id3v1(vfs_file *f, track_t *t)
+{
+    uint8_t b[128];
+    uint32_t size = vfs_size(f);
+    if (size < 128 || !vfs_seek(f, size - 128) || vfs_read(f, b, 128) != 128 || memcmp(b, "TAG", 3))
+        return;
+    static const struct { int off, len; const char *key; } fl[] = {
+        { 3, 30, "TITLE" }, { 33, 30, "ARTIST" }, { 63, 30, "ALBUM" }, { 93, 4, "DATE" },
+    };
+    for (size_t i = 0; i < sizeof fl / sizeof fl[0]; i++) {
+        uint8_t raw[32] = { 0 };                        /* encoding 0 + text */
+        memcpy(raw + 1, b + fl[i].off, (size_t)fl[i].len);
+        int n = fl[i].len;
+        while (n && (raw[n] == ' ' || raw[n] == 0)) n--;
+        char v[96];
+        id3_text(raw, (uint32_t)n + 1, v, sizeof v);
+        bool have = (!strcmp(fl[i].key, "TITLE") && t->title[0]) ||
+                    (!strcmp(fl[i].key, "ARTIST") && t->artist[0]) ||
+                    (!strcmp(fl[i].key, "ALBUM") && t->album[0]) ||
+                    (!strcmp(fl[i].key, "DATE") && t->year);
+        if (!have) set_tag(t, fl[i].key, v);
+    }
+    if (!b[125] && b[126] && !t->track) t->track = b[126];
+}
+
+static bool read_mp3(const char *path, vfs_file *f, track_t *t)
+{
+    read_id3v2(f, t);
+    read_id3v1(f, t);
+    stream_t *s = stream_open(path);
+    if (!s) return false;
+    mp3_info_t mi;
+    bool ok = mp3_probe(s, &mi);
+    stream_close(s);
+    if (ok) t->duration_ms = mi.length_ms;
+    return ok;
+}
+
 /* ---- fallbacks from the path: /Music/<Artist>/<Album>/<NN Title>.ext ---- */
 static void path_component(const char *path, int from_end, char *dst, size_t cap)
 {
@@ -286,7 +484,9 @@ bool tags_read(const char *path, track_t *t)
     vfs_file *f = vfs_open(path, VFS_READ);
     if (!f) return false;
     bool ok = t->codec == CODEC_VORBIS ? read_vorbis(f, t)
-            : t->codec == CODEC_WAV    ? read_wav(f, t) : false;
+            : t->codec == CODEC_WAV    ? read_wav(f, t)
+            : t->codec == CODEC_FLAC   ? read_flac(f, t)
+            : t->codec == CODEC_MP3    ? read_mp3(path, f, t) : false;
     vfs_close(f);
     if (!ok) return false;
 

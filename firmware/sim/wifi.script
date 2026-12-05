@@ -1,14 +1,56 @@
-# Settings > Wi-Fi Sync: join the network in wifi.txt, take uploads from
-# a "browser", refuse unsafe names, then finish and rescan the library.
-songs 25
+# Settings > Wi-Fi: turn it on, search, type a password with the click
+# wheel (a short one is refused), join, then Wi-Fi Sync takes uploads over
+# that connection, refuses unsafe names, and rescans when finished. Then a
+# wrong password, an open network, leaving it, and turning Wi-Fi off.
+songs 28
 scroll 2
 click select
 scroll 7
-shot wifi1_settings
+shot wifi01_settings
 click select
-shot wifi2_joining
+click select
+shot wifi02_searching
+wait 2200
+shot wifi03_networks
+# Home Network: password "abba1234"
+scroll 3
+click select
+click select
+scroll 1
+click select
+click select
+scroll -1
+click select
+shot wifi04_typing
+# NEXT x4 from a-z: A-Z, 0-9, symbols, then Join. Four characters: refused.
+click next
+click next
+click next
+click next
+click select
+shot wifi05_too_short
+# PREV x2: symbols, then 0-9.
+click prev
+click prev
+scroll 1
+click select
+scroll 1
+click select
+scroll 1
+click select
+scroll 1
+click select
+shot wifi06_typed
+click next
+click next
+click select
+shot wifi07_joining
 wait 1200
-shot wifi3_ready
+shot wifi08_connected
+# Wi-Fi Sync, two rows up.
+scroll -2
+click select
+shot wifi09_sync
 get / 200
 get /nothing 404
 upload Music/Zed/Art/01%20Big%20Cover.ogg New%20Artist/First%20Album/01%20Upload.ogg 201
@@ -17,8 +59,45 @@ upload Music/Many/Hits/01%20Hit%201.ogg ../escape.ogg 400
 upload Music/Many/Hits/01%20Hit%201.ogg a/%2E%2E/b.ogg 400
 upload Music/Many/Hits/01%20Hit%201.ogg .hidden/x.ogg 400
 upload Music/Many/Hits/01%20Hit%201.ogg bad%3Aname.ogg 400
-shot wifi4_received
+shot wifi10_received
 click menu
 wait 500
-shot wifi5_back
-songs 27
+shot wifi11_back
+songs 30
+# Main menu now has Media Servers, so Settings is 3 down.
+scroll 3
+click select
+scroll 7
+click select
+shot wifi12_wifi_again
+# Neighbour (row 5): eight a's, one deleted with PLAY and typed again.
+scroll 5
+click select
+click select
+click select
+click select
+click select
+click select
+click select
+click select
+click select
+click play
+click select
+click next
+click next
+click next
+click next
+click select
+wait 1200
+shot wifi13_wrong_password
+# The failed network is listed first now, so row 5 is Cafe Free (open).
+click select
+wait 1200
+shot wifi14_open_network
+# Selecting the joined network (now row 3) leaves it.
+scroll -2
+click select
+shot wifi15_left
+scroll -3
+click select
+shot wifi16_off

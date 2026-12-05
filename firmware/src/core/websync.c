@@ -59,7 +59,7 @@ static const char page[] =
     "</style></head><body>\n"
     "<h1>riPod Wi-Fi Sync</h1>\n"
     "<p>Files are copied into the Music folder on the riPod's card, keeping their folders.\n"
-    "Ogg Vorbis (.ogg, .oga) and WAV songs appear in the library when you press MENU on the riPod to finish.</p>\n"
+    "MP3, FLAC, Ogg Vorbis and WAV songs appear in the library when you press MENU on the riPod to finish.</p>\n"
     "<label class=\"b\">Add folders<input id=\"d\" type=\"file\" webkitdirectory multiple></label>\n"
     "<label class=\"b\">Add files<input id=\"f\" type=\"file\" multiple></label>\n"
     "<div id=\"drop\">or drop files and folders here</div>\n"

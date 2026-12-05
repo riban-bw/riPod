@@ -23,7 +23,9 @@ void settings_load(void)
 {
     vfs_file *f = vfs_open(SETTINGS_PATH, VFS_READ);
     settings_t s;
-    if (f && vfs_read(f, &s, sizeof s) == sizeof s && s.magic == SETTINGS_MAGIC)
+    memset(&s, 0, sizeof s);              /* fields an older file lacks: 0 */
+    int n = f ? vfs_read(f, &s, sizeof s) : -1;
+    if (n >= (int)SETTINGS_V1_SIZE && s.magic == SETTINGS_MAGIC)
         settings = s;
     else
         defaults();
@@ -31,6 +33,8 @@ void settings_load(void)
     if (settings.backlight >= SETTINGS_BACKLIGHT_N) settings.backlight = 3;
     if (settings.volume > VOLUME_STEPS) settings.volume = VOLUME_STEPS;
     if (settings.brightness < 10 || settings.brightness > 100) settings.brightness = 80;
+    settings.wifi_ssid[sizeof settings.wifi_ssid - 1] = 0;
+    settings.wifi_pass[sizeof settings.wifi_pass - 1] = 0;
 }
 
 bool settings_save(void)

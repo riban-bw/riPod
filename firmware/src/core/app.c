@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "config.h"
+#include "dlna.h"
 #include "gfx.h"
 #include "hal.h"
 #include "input.h"
@@ -22,7 +23,6 @@ static bool     mounted;
 static bool     fw_wait;          /* Update Firmware: waiting for a computer */
 static uint32_t fw_wait_at;
 static bool     wifi_mode;        /* Wi-Fi Sync screen */
-static char     wifi_ssid[33];
 static uint32_t wifi_shown;       /* what the Wi-Fi Sync screen shows */
 static int      wired_vol = -1;   /* volume to restore when a headset with
                                      its own (absolute) volume goes away */
@@ -38,7 +38,7 @@ void app_save_resume(void)
 {
     player_info_t pi;
     player_get_info(&pi);
-    settings.r_valid = pi.have_queue;
+    settings.r_valid = pi.have_queue && pi.list.idx != IDX_DLNA;   /* streams: no */
     settings.r_shuffle = pi.shuffle;
     settings.r_idx = pi.list.idx;
     settings.r_start = pi.list.start;
@@ -70,6 +70,51 @@ static void bt_start(void)
     if (!bt_available() || !settings.bt_on) return;
     bt_enable(true);
     if (memcmp(settings.bt_addr, none, 6)) bt_connect(settings.bt_addr);
+}
+
+/* WIFI_FILE, if the card has one: network name on line 1, password on
+ * line 2 (any line endings; a missing line 2 means an open network). A
+ * way to set up Wi-Fi from a computer; Settings > Wi-Fi does the same. */
+static bool read_wifi_file(char *ssid, int sn, char *pass, int pn)
+{
+    char buf[160];
+    vfs_file *f = vfs_open(WIFI_FILE, VFS_READ);
+    if (!f) return false;
+    int n = vfs_read(f, buf, sizeof buf - 1);
+    vfs_close(f);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    char *l1 = buf, *l2 = "";
+    char *e = strpbrk(l1, "\r\n");
+    if (e) {
+        *e++ = 0;
+        while (*e == '\r' || *e == '\n') e++;
+        l2 = e;
+        if ((e = strpbrk(l2, "\r\n"))) *e = 0;
+    }
+    if (!l1[0] || strlen(l1) >= (size_t)sn || strlen(l2) >= (size_t)pn) return false;
+    strcpy(ssid, l1);
+    strcpy(pass, l2);
+    return true;
+}
+
+/* Turn Wi-Fi on if the user left it on, and rejoin the saved network. A
+ * wifi.txt that names another network (or password) replaces it. */
+static void wifi_start_saved(void)
+{
+    if (!wifi_available()) return;
+    char ssid[33], pass[64];
+    if (read_wifi_file(ssid, sizeof ssid, pass, sizeof pass) &&
+        (strcmp(ssid, settings.wifi_ssid) || strcmp(pass, settings.wifi_pass) || !settings.wifi_on)) {
+        strcpy(settings.wifi_ssid, ssid);
+        strcpy(settings.wifi_pass, pass);
+        settings.wifi_on = settings.wifi_auto = 1;
+        settings_save();
+    }
+    memset(pass, 0, sizeof pass);
+    if (!settings.wifi_on) return;
+    wifi_enable(true);
+    if (settings.wifi_auto && settings.wifi_ssid[0]) wifi_join(settings.wifi_ssid, settings.wifi_pass);
 }
 
 static void bt_headset_button(bt_cmd_t c)
@@ -202,6 +247,7 @@ void app_init(void)
     ui_init();
     restore();
     bt_start();
+    wifi_start_saved();
     last_input = hal_millis();
 }
 
@@ -211,6 +257,7 @@ static void go_to_sleep(void)
     player_shutdown();
     ui_lib_close();
     if (bt_available()) bt_enable(false);
+    if (wifi_available()) wifi_enable(false);
     ui_message("Sleep", "Goodbye", NULL);
     hal_delay_ms(600);
     backlight(false);
@@ -229,6 +276,7 @@ static void wake(void)
     ui_lib_reopen();
     restore();
     bt_start();
+    wifi_start_saved();
     splash_wait(splash_at);
     ui_invalidate();
 }
@@ -286,56 +334,27 @@ static void fw_wait_poll(uint32_t now)
 }
 
 /* ---- Wi-Fi Sync ---------------------------------------------------------
- * Like Disk Mode, playback stops and the library is closed while files
- * arrive; leaving rescans the library if anything was added. */
-
-/* WIFI_FILE: network name on line 1, password on line 2 (any line
- * endings; a missing line 2 means an open network). */
-static bool read_wifi_file(char *ssid, int sn, char *pass, int pn)
-{
-    char buf[160];
-    vfs_file *f = vfs_open(WIFI_FILE, VFS_READ);
-    if (!f) return false;
-    int n = vfs_read(f, buf, sizeof buf - 1);
-    vfs_close(f);
-    if (n <= 0) return false;
-    buf[n] = 0;
-    char *l1 = buf, *l2 = "";
-    char *e = strpbrk(l1, "\r\n");
-    if (e) {
-        *e++ = 0;
-        while (*e == '\r' || *e == '\n') e++;
-        l2 = e;
-        if ((e = strpbrk(l2, "\r\n"))) *e = 0;
-    }
-    if (!l1[0] || strlen(l1) >= (size_t)sn || strlen(l2) >= (size_t)pn) return false;
-    strcpy(ssid, l1);
-    strcpy(pass, l2);
-    return true;
-}
+ * Uses the network joined in Settings > Wi-Fi. Like Disk Mode, playback
+ * stops and the library is closed while files arrive; leaving rescans the
+ * library if anything was added. Wi-Fi stays on afterwards. */
 
 void app_wifi_sync(void)
 {
-    char pass[65];
     app_save_resume();
     player_shutdown();
     ui_lib_close();
     wifi_mode = true;
     wifi_shown = 0xFFFFFFFFu;               /* draw at the next poll */
     backlight(true);
-    if (!ws_begin() || !read_wifi_file(wifi_ssid, sizeof wifi_ssid, pass, sizeof pass)) {
-        wifi_ssid[0] = 0;
-        return;                             /* wifi_poll() explains */
-    }
-    wifi_start(wifi_ssid, pass);
-    memset(pass, 0, sizeof pass);
+    if (ws_begin()) wifi_serve(true);
 }
 
-static void wifi_leave(void)
+static void wifi_sync_leave(void)
 {
     ws_stats_t st;
     ws_get_stats(&st);
-    wifi_stop();                            /* closes connections first */
+    wifi_serve(false);                      /* closes connections first */
+    wifi_task();
     ws_end();
     wifi_mode = false;
     input_reset();
@@ -354,13 +373,12 @@ static void wifi_poll(uint32_t now)
     bool menu = false;
     while (wheel_poll(&r))
         if (r.buttons & BTN_MENU) menu = true;
-    if (wifi_ssid[0]) wifi_task();
 
     ws_stats_t st;
     ws_get_stats(&st);
-    wifi_state_t ws = wifi_ssid[0] ? wifi_state() : WIFI_OFF;
+    wifi_state_t ws = wifi_state();
     bool idle = ws == WIFI_READY && !st.receiving && now - st.last_activity_ms > WIFI_IDLE_MS;
-    if (menu || idle) { wifi_leave(); return; }
+    if (menu || idle) { wifi_sync_leave(); return; }
 
     /* Redraw only when something shown has changed. */
     uint32_t sig = (uint32_t)ws * 31u + (uint32_t)st.files * 7919u +
@@ -370,11 +388,6 @@ static void wifi_poll(uint32_t now)
     wifi_shown = sig;
 
     char l1[48], l2[64], l3[96];
-    if (!wifi_ssid[0]) {
-        ui_message3("Wi-Fi Sync", "No wifi.txt on the card",
-                    "Line 1: network name. Line 2: password.", "Press MENU to go back");
-        return;
-    }
     switch (ws) {
     case WIFI_READY: {
         char ip[20];
@@ -393,18 +406,13 @@ static void wifi_poll(uint32_t now)
         ui_message3("Wi-Fi Sync", l1, l2, l3);
         break;
     }
-    case WIFI_NO_NET:
-    case WIFI_BAD_PASS:
-    case WIFI_FAILED:
-        snprintf(l1, sizeof l1, "Can't join %s", wifi_ssid);
-        ui_message3("Wi-Fi Sync", l1,
-                    ws == WIFI_NO_NET ? "Network not found" :
-                    ws == WIFI_BAD_PASS ? "Wrong password (check wifi.txt)" : "Connection failed",
-                    "Press MENU to go back");
+    case WIFI_JOINING:
+        snprintf(l1, sizeof l1, "Joining %s", settings.wifi_ssid);
+        ui_message3("Wi-Fi Sync", l1, "Press MENU to cancel", NULL);
         break;
     default:
-        snprintf(l1, sizeof l1, "Joining %s", wifi_ssid);
-        ui_message3("Wi-Fi Sync", l1, "Press MENU to cancel", NULL);
+        ui_message3("Wi-Fi Sync", "Not connected",
+                    "Join a network in Settings > Wi-Fi", "Press MENU to go back");
         break;
     }
 }
@@ -445,6 +453,7 @@ static void disk_mode_poll(void)
 void app_tick(void)
 {
     uint32_t now = hal_millis();
+    if (wifi_available()) wifi_task();
     if (wifi_mode) {                    /* no Disk Mode meanwhile */
         usb_task();
         wifi_poll(now);

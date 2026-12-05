@@ -18,7 +18,10 @@ endif ()
 
 set(TREMOR ${CMAKE_CURRENT_LIST_DIR}/third_party/tremor)
 set(FATFS  ${CMAKE_CURRENT_LIST_DIR}/third_party/fatfs/source)
-if (NOT EXISTS ${TREMOR}/ivorbisfile.h OR NOT EXISTS ${FATFS}/ff.c)
+set(DECODERS ${CMAKE_CURRENT_LIST_DIR}/third_party/minimp3 ${CMAKE_CURRENT_LIST_DIR}/third_party/dr_libs)
+if (NOT EXISTS ${TREMOR}/ivorbisfile.h OR NOT EXISTS ${FATFS}/ff.c OR
+    NOT EXISTS ${CMAKE_CURRENT_LIST_DIR}/third_party/minimp3/minimp3.h OR
+    NOT EXISTS ${CMAKE_CURRENT_LIST_DIR}/third_party/dr_libs/dr_flac.h)
     message(FATAL_ERROR "Run scripts/fetch_deps.sh first")
 endif ()
 
@@ -36,7 +39,7 @@ set(TARGET_SRC
     src/target/usb_msc.c
     src/target/usb_descriptors.c
     src/target/bt_a2dp.c
-    src/target/wifi_sync.c)
+    src/target/wifi.c)
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c
@@ -50,7 +53,7 @@ pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/clickwheel.p
 pico_generate_pio_header(ripod ${CMAKE_CURRENT_LIST_DIR}/src/target/audio_i2s.pio)
 
 target_include_directories(ripod PRIVATE
-    src/core src/target src/target/bt src/target/net ${TREMOR} ${FATFS})
+    src/core src/target src/target/bt src/target/net ${TREMOR} ${FATFS} ${DECODERS})
     # bt/: btstack_config.h, net/: lwipopts.h
 
 # Core 0's 16 KB stack is set up in main.c (the linker script's 4 KB
@@ -58,7 +61,8 @@ target_include_directories(ripod PRIVATE
 target_compile_definitions(ripod PRIVATE HAVE_ALLOCA_H=1)
 
 target_compile_options(ripod PRIVATE -O2 -Wall -Wno-unused-parameter)
-set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} src/core/codec_impl.c
+                            PROPERTIES COMPILE_OPTIONS "-w")
 
 target_link_libraries(ripod
     pico_stdlib pico_multicore pico_flash

@@ -10,15 +10,19 @@ The hardware is described in [HARDWARE.md](HARDWARE.md).
 firmware/
 ├── CMakeLists.txt            firmware build (Pico SDK)
 ├── boards/                   board header, until a Pico SDK release has it
-├── scripts/fetch_deps.sh     downloads Tremor + FatFs, patches ffconf.h
+├── scripts/fetch_deps.sh     downloads Tremor, FatFs, minimp3, dr_flac; patches ffconf.h
 ├── src/core/                 portable code: no SDK calls, runs in the simulator
 │   ├── app.c                 main loop: input → UI, backlight, sleep, disk mode
 │   ├── ui.c                  iPod-style menus, Now Playing, scan progress
 │   ├── gfx.c, font_*.h       RGB565 framebuffer, anti-aliased fonts
 │   ├── input.c               wheel packets → scroll/press/click/hold events
 │   ├── library.c             music database: scan, external sort, queries
-│   ├── tags.c                Vorbis comment / RIFF INFO reader (streaming)
-│   ├── codec.c               Ogg Vorbis (Tremor) and WAV decoding
+│   ├── tags.c                Vorbis comment, RIFF INFO, FLAC and ID3 readers (streaming)
+│   ├── codec.c               Ogg Vorbis (Tremor), MP3 (minimp3), FLAC (dr_flac), WAV
+│   ├── codec_impl.c          the minimp3 and dr_flac implementations
+│   ├── stream.c              byte streams for the decoders: card file or http:// URL
+│   ├── http.c                small blocking HTTP/1.1 client (ranges, chunked, redirects)
+│   ├── dlna.c                DLNA/UPnP media server client: SSDP, Browse, DIDL-Lite
 │   ├── player.c              queue, shuffle, repeat, seek, volume (core 1)
 │   ├── settings.c            persistent settings + resume point
 │   ├── websync.c             Wi-Fi Sync's HTTP server and upload page
@@ -36,7 +40,7 @@ firmware/
 │   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
 │   ├── usb_reset.c           picotool's reset interface (reboot to bootloader)
 │   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
-│   ├── wifi_sync.c, net/     Wi-Fi join, lwIP TCP server, mDNS (lwipopts.h)
+│   ├── wifi.c, net/          Wi-Fi scan/join, lwIP TCP server + client, SSDP, mDNS
 │   └── hal_rp2350.c          peripheral power, deep sleep, battery, VBUS,
 │                             hold, piezo
 ├── sim/                      desktop simulator and tests
@@ -224,40 +228,77 @@ to Bluetooth headphones or speakers as SBC. If the radio fails to start,
 * **Not implemented:** reconnection started by the headset, and AVRCP
   browsing and cover art.
 
-## Wi-Fi Sync
+## Wi-Fi
 
-**Builds, and the HTTP side is tested in the simulator, but the network
-code has not run on hardware.**
+**Builds, and the menus, Wi-Fi Sync and DLNA run in the simulator (DLNA
+against a local test server over real sockets), but the radio code has
+not run on hardware.**
+
+The RM2 module's CYW43439 does Wi-Fi as well as Bluetooth, in station
+mode. WPA2 and WPA/WPA2 networks work; a WPA3-only network doesn't.
+
+**Settings → Wi-Fi:**
+
+| Row | Does |
+|---|---|
+| Wi-Fi | On/Off. Turning it on rejoins the saved network and searches. |
+| Wi-Fi Sync | Upload music from a browser (below). |
+| Search for Networks | Scans again (a few seconds); networks appear as they are found. |
+| *networks* | Strongest first, with a padlock if secured. The joined network is listed first, with its state: Joining, Connected, Wrong Password, Not Found or Failed. |
+
+Selecting an open network joins it. Selecting a secured one opens the
+password screen; selecting the network you are on (or joining) leaves it.
+The network and password are saved in `settings.bin`, and rejoined at
+startup and after sleep while Wi-Fi is on. Sleep turns Wi-Fi off.
+
+**Typing a password with the click wheel.** The wheel turns a ring of
+characters: a–z, A–Z, 0–9, the ASCII symbols and space, then **Join** and
+**Delete**. The selected entry is centred in a strip with its neighbours
+either side.
+
+| Input | Password screen |
+|---|---|
+| Spin | Move along the ring |
+| Centre | Type the character (or Join / Delete) |
+| ▶❙❙ | Delete the last character |
+| ⏭ / ⏮ | Jump to the next / previous set: a, A, 1, #, then Join |
+| MENU | Cancel |
+
+Join needs 8 to 63 characters (a WPA2 passphrase). For the saved network
+the screen starts with the saved password and the cursor on Join, so
+retrying is one click.
+
+**Title bar.** A Wi-Fi fan sits left of the Bluetooth rune: grey while
+Wi-Fi is on, blinking blue while joining, blue when connected, and absent
+when it's off. The title is centred between margins as wide as the
+right-hand icons.
+
+**wifi.txt.** A card with a `wifi.txt` in its root folder (network name
+on line 1, password on line 2, no line 2 for an open network) sets Wi-Fi
+up at startup: if it names a different network or password, it replaces
+the saved one and turns Wi-Fi on. It's a way to set up from a computer.
+
+### Wi-Fi Sync
 
 Copies music to the card from a browser on the same network, with the
-case closed. The RM2 module's CYW43439 does Wi-Fi as well as Bluetooth.
-
-**Setting it up.** Put a `wifi.txt` in the card's root folder: the
-network name on the first line and the password on the second (leave
-the second line out for an open network). WPA2 and WPA/WPA2 networks
-work; a WPA3-only network doesn't.
-
-```
-My Home Network
-my password
-```
-
-**Using it.** Settings → **Wi-Fi Sync**. Like Disk Mode, it stops
+case closed. Settings → Wi-Fi → **Wi-Fi Sync** uses the network already
+joined (if there is none, the screen says so). Like Disk Mode, it stops
 playback and closes the library. The screen shows **http://ripod.local**
 and the player's IP address. Open either in a browser, then add folders
 or files, or drag them onto the page. Folders are kept: an album folder
 lands as `Music/<folder>/…`. Press **MENU** on the player when done. If
 anything arrived, the library is rescanned (this clears the resume point,
 as Disk Mode does). Wi-Fi Sync also ends by itself after 10 minutes
-without a transfer (`WIFI_IDLE_MS`), to save the battery.
+without a transfer (`WIFI_IDLE_MS`). Wi-Fi stays on afterwards.
 
 * **Speed:** roughly 0.5–1 MB/s, so an album takes about a minute. Use a
   card reader for the first big load.
 * **Security:** while the screen is open, anyone on the same network can
   upload files into `Music/`. Nothing can be read, listed or deleted,
   and names that would leave `Music/` (`..`, hidden names, characters FAT
-  doesn't allow) are refused. The password is stored as plain text in
-  `wifi.txt` on the card.
+  doesn't allow) are refused. The Wi-Fi password is stored as plain text
+  in `/.ripod/settings.bin` (and in `wifi.txt`, if you use one), so
+  anyone with the card can read it.
 
 **How it works.**
 
@@ -271,18 +312,58 @@ without a transfer (`WIFI_IDLE_MS`), to save the battery.
 * Uploads are written in 16 KB pieces, so the card sees multi-sector
   writes. The 26 KB of connection and write buffers are allocated when
   Wi-Fi Sync starts and freed when it ends (`ws_begin()` / `ws_end()`).
-* `src/target/wifi_sync.c` joins the network
-  (`cyw43_arch_wifi_connect_async`, WPA2 mixed), and once DHCP gives an
-  address, listens on port 80 with lwIP's raw TCP API and announces
-  `ripod.local` over mDNS. lwIP runs in the CYW43 background context, the
-  same as BTstack (`pico_cyw43_arch_lwip_threadsafe_background`). Its
-  callbacks only queue received data. `wifi_task()`, from the UI loop,
-  passes the data to websync and acknowledges it with `tcp_recved()`
-  only after it is written. The TCP window (4 segments,
-  `src/target/net/lwipopts.h`) therefore holds the sender to the card's
-  speed.
-* Bluetooth stays on. Playback is stopped, so nothing streams, and the
-  two share the radio.
+* `src/target/wifi.c` scans (`cyw43_wifi_scan`, keeping each name once
+  at its strongest), joins (`cyw43_arch_wifi_connect_async`, WPA2 mixed)
+  and, while Wi-Fi Sync is open (`wifi_serve()`), listens on port 80 with
+  lwIP's raw TCP API and announces `ripod.local` over mDNS. lwIP runs in
+  the CYW43 background context, the same as BTstack
+  (`pico_cyw43_arch_lwip_threadsafe_background`). Its callbacks only queue
+  received data. `wifi_task()`, from the UI loop, passes the data to
+  websync and acknowledges it with `tcp_recved()` only after it is
+  written. The TCP window (4 segments, `src/target/net/lwipopts.h`)
+  therefore holds the sender to the card's speed.
+
+## Media servers (DLNA)
+
+**Main menu → Media Servers** (shown while Wi-Fi is on) plays music from
+a DLNA/UPnP media server on the network: MiniDLNA/ReadyMedia, Jellyfin,
+Plex, Serviio, Universal Media Server, a NAS's built-in server, Windows
+Media Player sharing and so on. The riPod is the client: it finds the
+servers, browses their folders with the click wheel and streams songs.
+
+* **Finding servers:** an SSDP `M-SEARCH` for ContentDirectory services,
+  sent twice, listening for 3 s. Each reply's description is fetched for
+  the server's name and its ContentDirectory control URL.
+* **Browsing:** `Browse` (BrowseDirectChildren) in pages of 50. Each
+  folder's listing is parsed as it arrives (SOAP envelope → escaped or
+  CDATA `Result` → DIDL-Lite), so a big folder needs no more than a few
+  KB of RAM. Entries are written as `track_t` records to
+  `/.ripod/dlna/l<level>.bin`, one file per folder depth (up to 8 deep,
+  3,000 entries per folder); the list views read them like the library.
+  Songs the riPod can't decode (by their `protocolInfo` MIME type) and
+  non-audio items are left out.
+* **Playing:** selecting a song queues the folder's songs from that one
+  (a queue file `/.ripod/dlna/q0.bin` or `q1.bin`, alternating so the
+  player never reads one that is being rewritten). Shuffle and repeat
+  work as for the library. Title, artist and album come from the
+  server's metadata, as does the length if the decoder can't tell.
+* **Streaming:** the decoders read through `stream.c`, which gives a card
+  file and an `http://` URL the same interface. Over HTTP it reads ahead
+  32 KB (`STREAM_RX_BUF`), seeks with a `Range` request (or by reading
+  ahead for short hops), and fetches the last 16 KB in one request when a
+  decoder looks at the end of the file (Tremor does, to find the length),
+  so opening a stream takes one or two requests. `http.c` handles
+  `Content-Length` and chunked bodies, byte ranges and redirects.
+* **Where it runs:** browsing is blocking, on the UI side, with a
+  progress screen. Streaming runs on core 1 in the player, through
+  `net_*` in `hal.h`: lwIP TCP connections with a receive ring filled in
+  the lwIP callback, which acknowledges data as it makes room, so the TCP
+  window paces the server.
+* **Not saved:** a DLNA queue isn't a resume point, so sleeping while
+  streaming resumes nothing (the library resume point is kept).
+* **Not implemented:** Search, album art, servers needing anything but
+  HTTP, and IPv6. Bluetooth audio while streaming shares the radio and
+  hasn't been tried on hardware.
 
 ## Simulator and tests
 
@@ -291,7 +372,7 @@ cd firmware/sim
 make                     # headless build -> build/ipodsim
 make fatsim              # FatFs + disk image build, plus mkimage -> build-fatfs/
 make gui                 # interactive SDL2 window -> build/ipodsim-gui
-./run_tests.sh /tmp/ipt  # needs sox + oggenc to generate the test card
+./run_tests.sh /tmp/ipt  # needs sox, oggenc and ffmpeg (test card), python3 (DLNA)
 ```
 
 `ipodsim-gui` (`sim/sim_gui.c`) runs the same core in an SDL2 window
@@ -309,7 +390,11 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 * a scripted UI walkthrough (menus, playback, volume, scrub, skip,
   settings, hold switch);
 * playback of every file in the test library: Vorbis at 44.1 and 48 kHz
-  (rate switching), mono, and WAV;
+  (rate switching), mono, WAV, MP3 (CBR, and mono VBR at 22.05 kHz) and
+  FLAC;
+* the decoders on their own (`test_codec.c`): each format's rate, length,
+  decoded length, a seek to the middle, and its tags (ID3v2.4, UTF-16
+  ID3v2.3, FLAC and Vorbis comments, folder fallback);
 * the external merge sort with 4-record runs produces a database
   byte-identical to the single-run sort;
 * the same playback through real FatFs and `vfs_fatfs.c` on **exFAT and
@@ -321,9 +406,20 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 * the splash screen read from `splash.txt`, at startup and wake (the
   scripted simulator saves the screen shown during each blocking delay of
   1 s or more as `splash_N.ppm`);
-* Wi-Fi Sync (`wifi.script`): joining, the page, uploads into new
+* Wi-Fi (`wifi.script`) against three simulated networks: turning it on,
+  searching, typing a password with the wheel (too short is refused),
+  joining; Wi-Fi Sync over that connection: the page, uploads into new
   folders (compared byte for byte with the source), unsafe names refused
   (`..`, `%2E%2E`, hidden, `:`), and the rescan that adds the new songs;
+  then a wrong password, an open network, leaving, and Wi-Fi off;
+* Media Servers (`dlna.script`) against `fake_dlna.py`, a small DLNA
+  server on localhost, with Wi-Fi set up from `wifi.txt`. The simulator's
+  `net_*` use real sockets, and its SSDP search goes to `SIM_SSDP`. The
+  server uses a relative control URL, pages of 7, chunked replies, both
+  escaped and CDATA results, an `&` in names, a non-audio item, a
+  redirect and byte ranges. The test plays MP3, FLAC and Ogg streams,
+  seeks in one, and checks the server's log for the paging, redirect and
+  range requests;
 * AVRCP (`avrcp.script`): headset buttons, absolute volume both ways, and
   the track and play status reported to the headset.
 
@@ -361,8 +457,8 @@ and each core has its own file handles (lib_handle_t).
 ## Music library database
 
 The first boot (or Settings → Rescan Library, or a write from USB disk
-mode) walks the card. It indexes `.ogg`, `.oga` and `.wav` files and
-writes `/.ripod/`:
+mode) walks the card. It indexes `.mp3`, `.flac`, `.ogg`, `.oga` and
+`.wav` files and writes `/.ripod/`:
 
 | File | Content |
 |---|---|
@@ -372,10 +468,13 @@ writes `/.ripod/`:
 | `lib.bin` | header with counts |
 | `settings.bin` | settings + resume point |
 
-* **Tags:** Vorbis comments are parsed as a stream, keeping only the first
-  160 bytes of each field. Multi-megabyte embedded cover art is skipped,
-  not loaded. Duration comes from the last Ogg page's granule position.
-  Missing tags fall back to `Artist/Album/NN Title.ogg` folder names.
+* **Tags:** Vorbis comments (Ogg and FLAC) and ID3 are parsed as a
+  stream, keeping only the first 160 bytes of each field. Multi-megabyte
+  embedded cover art is skipped, not loaded. ID3v2.2–2.4 (Latin-1, UTF-16
+  and UTF-8 text) is read, then ID3v1 fills any gaps. Duration comes from
+  the last Ogg page's granule position, FLAC's STREAMINFO, or an MP3's
+  Xing/Info or VBRI header (else its size and bit rate). Missing tags
+  fall back to `Artist/Album/NN Title.ogg` folder names.
 * **Sorting:** keys are case- and accent-folded, and a leading "The " is
   ignored, as on the iPod. The sort is an external merge: 1024-record
   (128 KB) sorted runs on the card, then a k-way merge. Memory use is
@@ -389,10 +488,10 @@ writes `/.ripod/`:
 
 ## Memory budget (RP2350B, 520 KB SRAM)
 
-The linked firmware uses about 325 KB of static RAM (framebuffer, audio
+The linked firmware uses about 335 KB of static RAM (framebuffer, audio
 ring, both stacks, BTstack, CYW43 and lwIP buffers), which leaves about
-195 KB of heap for Tremor and the library scan. The 8 MB PSRAM is not
-used yet.
+189 KB of heap for the decoder, streaming and the library scan. The 8 MB
+PSRAM is not used yet; it is the obvious place for bigger stream buffers.
 
 | Item | Size |
 |---|---|
@@ -400,9 +499,11 @@ used yet.
 | Audio ring | 32 KB |
 | Core 1 stack (Tremor uses `alloca`) | 48 KB |
 | Core 0 stack | 16 KB |
-| Tremor heap per open file | typically 60–200 KB |
+| Decoder heap per open file | Vorbis (Tremor) typically 60–200 KB; MP3 ≈25 KB; FLAC ≈40 KB for CD audio (blocks of 4,096) |
+| Streaming a DLNA song (heap) | 32 KB read-ahead + 0.5 KB, and 16 KB briefly while it opens |
+| Browsing a DLNA folder (heap) | ≈3 KB parser + 8 KB receive buffer |
 | Library scan (only while playback is stopped) | 128 KB sort chunk + ≈20 KB |
-| lwIP (Wi-Fi Sync): receive pool, heap, connections | ≈30 KB |
+| lwIP: receive pool, heap, connections | ≈30 KB |
 | Wi-Fi Sync buffers (heap, only while it runs) | ≈26 KB |
 | FatFs, label cache, misc | ≈20 KB |
 
@@ -443,8 +544,8 @@ over.
 
 ## Not implemented yet / ideas
 
-* MP3, FLAC and Opus: add a codec in `codec.c`. minimp3, dr_flac and
-  libopus fixed-point are all embeddable.
+* Opus: add a codec in `codec.c` (libopus fixed-point is embeddable).
+* DLNA: Search, album art, and the server's own sort orders.
 * Playlists (`.m3u`), On-The-Go playlist, ratings, album art.
 * Incremental rescans: compare file sizes and dates instead of a full walk.
 * Pause on headphone unplug (wire the jack's detect switch to spare GP27).

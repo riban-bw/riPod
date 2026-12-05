@@ -1,6 +1,7 @@
 #include "player.h"
 #include <string.h>
 #include "codec.h"
+#include "dlna.h"
 #include "config.h"
 #include "hal.h"
 
@@ -130,11 +131,16 @@ static bool open_track(uint32_t qpos, uint32_t start_ms)
 {
     static track_t t;
     close_track();
-    if (!lh_open) lh_open = lib_open(&lh);
-    for (uint32_t tries = 0; lh_open && tries < info.qlen && tries < 32; tries++) {
+    bool dlna = info.list.idx == IDX_DLNA;      /* list.start: queue file */
+    if (!dlna && !lh_open) lh_open = lib_open(&lh);
+    for (uint32_t tries = 0; (dlna || lh_open) && tries < info.qlen && tries < 32; tries++) {
         uint32_t q = (qpos + tries) % info.qlen;
-        int id = lib_index_id(&lh, info.list.idx, info.list.start + order(q));
-        if (id < 0 || !lib_get_track(&lh, (uint16_t)id, &t)) continue;
+        if (dlna) {
+            if (!dlna_queue_track((int)info.list.start, order(q), &t)) continue;
+        } else {
+            int id = lib_index_id(&lh, info.list.idx, info.list.start + order(q));
+            if (id < 0 || !lib_get_track(&lh, (uint16_t)id, &t)) continue;
+        }
         cur = codec_open(t.path, (codec_id_t)t.codec);
         if (!cur) continue;
         if (start_ms) codec_seek_ms(cur, start_ms);

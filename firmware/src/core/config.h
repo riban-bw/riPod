@@ -33,13 +33,17 @@
 #define SPLASH_FILE        "/splash.txt"
 #define SPLASH_LINES       4
 #define SPLASH_MS          1500     /* minimum time on screen                */
-/* ---- Wi-Fi Sync (Settings > Wi-Fi Sync) ----------------------------------
- * WIFI_FILE holds the network name on its first line and the password on
- * its second (none for an open network). Uploads go under WIFI_MUSIC_DIR. */
+/* ---- Wi-Fi (Settings > Wi-Fi) -------------------------------------------
+ * An optional WIFI_FILE sets up Wi-Fi at startup: the network name on its
+ * first line, the password on its second (none for an open network).
+ * Wi-Fi Sync's uploads go under WIFI_MUSIC_DIR. */
 #define WIFI_FILE          "/wifi.txt"
 #define WIFI_HOSTNAME      "ripod"          /* http://ripod.local          */
 #define WIFI_MUSIC_DIR     "/Music"
 #define WIFI_IDLE_MS       (10u * 60u * 1000u)  /* stop after 10 min idle  */
+
+/* ---- Network streaming (DLNA) ------------------------------------------ */
+#define STREAM_RX_BUF      (32 * 1024)  /* read-ahead per HTTP stream       */
 
 #define LIB_MAX_TRACKS     30000    /* track ids are uint16                  */
 #define LIB_SCAN_MAX_DEPTH 8

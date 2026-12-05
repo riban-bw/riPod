@@ -1,0 +1,33 @@
+# Media Servers (DLNA): Wi-Fi from wifi.txt, find fake_dlna.py, browse its
+# folders (paged, chunked, escaped and CDATA replies), play MP3, FLAC and
+# Ogg streams, and seek in one (a byte-range request).
+wait 1500
+shot dlna1_main
+scroll 2
+click select
+shot dlna2_servers
+click select
+shot dlna3_root
+click select
+shot dlna4_folder
+click select
+wait 2000
+shot dlna5_playing
+expect_audio_ms 1500
+click next
+wait 1500
+click next
+wait 1000
+hold next 1500
+wait 500
+shot dlna6_seek
+click menu
+click menu
+scroll 1
+click select
+shot dlna7_paged
+scroll 13
+shot dlna8_paged_end
+click select
+wait 1000
+expect_audio_ms 5500

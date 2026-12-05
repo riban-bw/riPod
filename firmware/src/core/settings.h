@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -17,7 +18,17 @@ typedef struct {
     uint32_t r_start, r_count, r_qpos, r_ms, r_seed, r_slot;
     uint8_t  bt_addr[6];     /* last headset, reconnected at boot */
     uint8_t  bt_rsv[2];
+    /* Wi-Fi (added later: older files end before here, see settings.c) */
+    uint8_t  wifi_on;        /* Wi-Fi radio enabled                */
+    uint8_t  wifi_auto;      /* join wifi_ssid when the radio is on */
+    uint8_t  wifi_rsv[2];
+    char     wifi_ssid[33];  /* network to join, "" for none       */
+    char     wifi_pass[64];  /* its password, "" for an open one   */
+    uint8_t  wifi_rsv2[3];
 } settings_t;
+
+/* Settings files written before the Wi-Fi fields end here. */
+#define SETTINGS_V1_SIZE offsetof(settings_t, wifi_on)
 
 extern settings_t settings;
 extern const uint8_t settings_backlight_s[];   /* 0 = always on */

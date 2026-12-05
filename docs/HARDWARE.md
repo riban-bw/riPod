@@ -564,6 +564,8 @@ from USB-C and the battery.
 | Playing, screen off (RP2350 both cores ≈30 mA, SD ≈10 mA avg, PCM5102A board ≈15–20 mA, TDA1308 + headphones ≈5–10 mA, LDO and board ≈1 mA) | ≈65–75 mA |
 | Playing, backlight 60 % | ≈110–130 mA |
 | Bluetooth streaming, screen off | add ≈20–40 mA for the radio |
+| Wi-Fi on and joined, nothing to send (radio power-saving between beacons) | add ≈1–5 mA |
+| Streaming from a media server (DLNA), screen off (radio awake; the SD card is idle) | ≈100–130 mA |
 | Wi-Fi Sync (playback stopped, screen on) | ≈150–200 mA while transferring; it ends itself after 10 min idle |
 | Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
 
@@ -572,6 +574,7 @@ from USB-C and the battery.
 | Playing, screen off | ≈13 h | ≈26 h |
 | Playing, backlight 60 % | ≈7 h | ≈15 h |
 | Bluetooth streaming, screen off | ≈9 h | ≈18 h |
+| Streaming from a media server, screen off | ≈8 h | ≈16 h |
 | Sleep | ≈2–4 months | months |
 
 These assume about 90 % of the rated capacity is usable. The DAC and amp

@@ -87,19 +87,43 @@ void       bt_now_playing(uint32_t track_seq, const char *title,
                           uint32_t track_no, uint32_t tracks, uint32_t len_ms);
 void       bt_play_status(int pstate, uint32_t pos_ms); /* pstate_t        */
 
-/* ---- Wi-Fi (Settings > Wi-Fi Sync) ----------------------------------------
- * The same radio as Bluetooth. wifi_start() joins a network; once it has
- * an address, wifi_task() serves websync.h on port 80 and answers to
- * WIFI_HOSTNAME.local. Implemented by src/target/wifi_sync.c (lwIP) and
- * the simulator. UI context only.                                         */
-typedef enum { WIFI_OFF, WIFI_JOINING, WIFI_READY, WIFI_NO_NET,
+/* ---- Wi-Fi ----------------------------------------------------------------
+ * The same radio as Bluetooth (the RM2's CYW43439), station mode only.
+ * Implemented by src/target/wifi.c (lwIP) and by the simulator. UI context
+ * only, except the net_* calls below.                                    */
+typedef enum { WIFI_OFF, WIFI_IDLE, WIFI_JOINING, WIFI_READY, WIFI_NO_NET,
                WIFI_BAD_PASS, WIFI_FAILED } wifi_state_t;
+#define WIFI_MAX_NETWORKS 12
 bool         wifi_available(void);
-void         wifi_start(const char *ssid, const char *pass);  /* "" = open */
-void         wifi_stop(void);                  /* closes every connection */
+void         wifi_enable(bool on);              /* radio on (IDLE) or OFF   */
+void         wifi_scan(void);                   /* takes a few seconds      */
+bool         wifi_scanning(void);
+int          wifi_network_count(void);          /* from the last scan       */
+bool         wifi_network(int i, char *ssid, int n, int *rssi, bool *secure);
+                                                /* strongest first          */
+void         wifi_join(const char *ssid, const char *pass);  /* "" = open   */
+void         wifi_leave(void);
 wifi_state_t wifi_state(void);
-void         wifi_address(char *buf, int n);   /* "192.168.1.23", or ""   */
-void         wifi_task(void);                  /* network <-> websync     */
+void         wifi_address(char *buf, int n);    /* "192.168.1.23", or ""    */
+void         wifi_serve(bool on);               /* Wi-Fi Sync's web server
+                                                   (websync.h), port 80     */
+void         wifi_task(void);                   /* from the UI loop         */
+
+/* ---- TCP and SSDP over Wi-Fi, for http.c and dlna.c --------------------
+ * Blocking; callable from either core (the player streams on core 1).    */
+typedef struct net_conn net_conn;
+net_conn *net_connect(const char *host, uint16_t port, int rx_buffer);
+                                        /* rx_buffer: bytes read ahead; NULL
+                                           if it can't connect              */
+bool      net_write(net_conn *c, const void *data, int len);
+int       net_read(net_conn *c, void *buf, int len, uint32_t timeout_ms);
+                                        /* > 0 bytes, 0 = closed by the
+                                           peer, -1 = error or timeout      */
+void      net_close(net_conn *c);
+/* Sends msg (an SSDP M-SEARCH) to 239.255.255.250:1900 and passes every
+ * reply to found() until ms milliseconds have passed.                    */
+void      net_ssdp(const char *msg, uint32_t ms,
+                   void (*found)(const char *reply, int len, void *arg), void *arg);
 
 /* ---- USB disk mode (target only; the simulator reports no host) ---- */
 bool usb_host_connected(void);          /* enumerated by a computer           */

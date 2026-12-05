@@ -2,6 +2,8 @@
 # Fetch third-party sources into firmware/third_party.
 #   Tremor (integer Ogg Vorbis decoder, BSD-3)  - xiph.org, "lowmem" branch
 #   FatFs R0.15a (FAT/exFAT filesystem, BSD-1)   - elm-chan.org
+#   minimp3 (MP3 decoder, CC0)                    - github.com/lieff/minimp3
+#   dr_flac (FLAC decoder, public domain/MIT-0)   - github.com/mackron/dr_libs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p third_party
@@ -11,6 +13,18 @@ TREMOR_REV=89a7534bf2e70112e0354452b17a78675ca92dbf   # lowmem branch
 if [ ! -d tremor ]; then
   git clone -q -b lowmem https://gitlab.xiph.org/xiph/tremor.git tremor
   git -C tremor checkout -q "$TREMOR_REV"
+fi
+
+MINIMP3_REV=48e3a085f0e1a99446b34614e1e7f17f09dc2e82
+if [ ! -f minimp3/minimp3.h ]; then
+  mkdir -p minimp3
+  curl -sSfL -o minimp3/minimp3.h "https://raw.githubusercontent.com/lieff/minimp3/$MINIMP3_REV/minimp3.h"
+fi
+
+DRLIBS_REV=dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+if [ ! -f dr_libs/dr_flac.h ]; then
+  mkdir -p dr_libs
+  curl -sSfL -o dr_libs/dr_flac.h "https://raw.githubusercontent.com/mackron/dr_libs/$DRLIBS_REV/dr_flac.h"
 fi
 
 if [ ! -d fatfs ]; then

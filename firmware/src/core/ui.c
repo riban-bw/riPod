@@ -4,6 +4,7 @@
 #include "app.h"
 #include <string.h>
 #include "config.h"
+#include "dlna.h"
 #include "gfx.h"
 #include "hal.h"
 #include "library.h"
@@ -30,9 +31,11 @@
 
 /* ---- views ---- */
 enum { K_MAIN, K_MUSIC, K_ARTISTS, K_ARTIST_ALBUMS, K_ALBUMS, K_GENRES, K_TRACKS,
-       K_SETTINGS, K_ABOUT, K_NOWPLAYING, K_BLUETOOTH };
+       K_SETTINGS, K_ABOUT, K_NOWPLAYING, K_BLUETOOTH, K_WIFI, K_PASSWORD,
+       K_SERVERS, K_DLNA };
 
-#define ITEM_SUB 1          /* draw ">" chevron */
+#define ITEM_SUB  1         /* draw ">" chevron */
+#define ITEM_LOCK 2         /* draw a padlock (a secured Wi-Fi network) */
 
 typedef struct {
     int      kind;
@@ -100,14 +103,21 @@ static bool have_queue(void)
     return pi.have_queue;
 }
 
-static int main_count(void) { return have_queue() ? 5 : 4; }
+/* Main menu: Media Servers only while Wi-Fi is on, Now Playing only with
+ * a queue. */
+enum { M_MUSIC, M_SHUFFLE, M_SERVERS, M_SETTINGS, M_ABOUT, M_NOWPLAYING };
+static bool show_servers(void) { return wifi_available() && settings.wifi_on; }
+static int main_count(void) { return 4 + show_servers() + have_queue(); }
+static int main_item(int i)
+{
+    if (!show_servers() && i >= M_SERVERS) i++;
+    return i;
+}
 
 static const char *onoff(int v) { return v ? "On" : "Off"; }
 
-/* Settings has a Bluetooth entry only on targets with a radio. Update
- * Firmware is always last. */
-/* Settings: 0-5 fixed, then Bluetooth and Wi-Fi Sync if the radio is
- * there, then Update Firmware last. */
+/* Settings: 0-5 fixed, then Bluetooth and Wi-Fi if the radio is there,
+ * then Update Firmware last. */
 static int settings_count(void) { return 7 + bt_available() + wifi_available(); }
 #define SET_UPDATE (settings_count() - 1)
 #define SET_WIFI   (wifi_available() ? settings_count() - 2 : -1)
@@ -120,6 +130,64 @@ static bool bt_is_current(const uint8_t addr[6])
     uint8_t a[6];
     return bt_connected_addr(a) && !memcmp(a, addr, 6);
 }
+
+/* ---- Wi-Fi view: On/Off, then (when on) Wi-Fi Sync, Search, and the
+ * networks found. The saved network is listed first while it is joined
+ * or joining, even before a scan finds it. */
+enum { W_ONOFF, W_SYNC, W_SEARCH, W_FIRST_NET };
+typedef struct { char ssid[33]; bool secure; } wnet_t;
+static wnet_t wnets[WIFI_MAX_NETWORKS + 1];
+static int    wnet_count;
+
+static bool wifi_current(const char *ssid)
+{
+    wifi_state_t st = wifi_state();
+    return settings.wifi_auto && st != WIFI_OFF && st != WIFI_IDLE &&
+           !strcmp(ssid, settings.wifi_ssid);
+}
+
+static void wifi_refresh(void)
+{
+    wnet_count = 0;
+    if (wifi_current(settings.wifi_ssid)) {
+        snprintf(wnets[0].ssid, sizeof wnets[0].ssid, "%s", settings.wifi_ssid);
+        wnets[0].secure = settings.wifi_pass[0] != 0;
+        wnet_count = 1;
+    }
+    int n = wifi_network_count();
+    for (int i = 0; i < n && wnet_count < (int)(sizeof wnets / sizeof wnets[0]); i++) {
+        wnet_t *w = &wnets[wnet_count];
+        if (!wifi_network(i, w->ssid, sizeof w->ssid, NULL, &w->secure)) break;
+        if (wnet_count && !strcmp(w->ssid, wnets[0].ssid) && wifi_current(w->ssid)) {
+            wnets[0].secure = w->secure;                /* already listed */
+            continue;
+        }
+        wnet_count++;
+    }
+}
+
+static int wifi_rows(void)
+{
+    if (!settings.wifi_on) return 1;
+    wifi_refresh();
+    return W_FIRST_NET + wnet_count;
+}
+
+static const char *wifi_status_text(void)
+{
+    switch (wifi_state()) {
+    case WIFI_READY:    return "Connected";
+    case WIFI_JOINING:  return "Joining";
+    case WIFI_NO_NET:   return "Not Found";
+    case WIFI_BAD_PASS: return "Wrong Password";
+    case WIFI_FAILED:   return "Failed";
+    default:            return NULL;
+    }
+}
+
+/* ---- DLNA ---- */
+static dlna_server_t servers[DLNA_MAX_SERVERS];
+static int           server_count, cur_server, next_queue;
 
 static void fmt_time(char *b, size_t n, uint32_t ms)
 {
@@ -138,9 +206,11 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
     text[0] = right[0] = 0;
     switch (v->kind) {
     case K_MAIN: {
-        static const char *const items[] = { "Music", "Shuffle Songs", "Settings", "About", "Now Playing" };
-        snprintf(text, tn, "%s", items[i]);
-        return i == 1 ? 0 : ITEM_SUB;
+        static const char *const items[] = { "Music", "Shuffle Songs", "Media Servers",
+                                             "Settings", "About", "Now Playing" };
+        int m = main_item(i);
+        snprintf(text, tn, "%s", items[m]);
+        return m == M_SHUFFLE ? 0 : ITEM_SUB;
     }
     case K_MUSIC:
         snprintf(text, tn, "%s", music_items[i]);
@@ -182,7 +252,11 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
         case 5: snprintf(text, tn, "Rescan Library"); break;
         }
         if (i == SET_UPDATE) { snprintf(text, tn, "Update Firmware"); return 0; }
-        if (i == SET_WIFI)   { snprintf(text, tn, "Wi-Fi Sync"); return 0; }
+        if (i == SET_WIFI) {
+            snprintf(text, tn, "Wi-Fi");
+            snprintf(right, rn, "%s", wifi_state() == WIFI_READY ? "Connected" : onoff(settings.wifi_on));
+            return ITEM_SUB;
+        }
         switch (i) {
         case 6: snprintf(text, tn, "Bluetooth");
                 snprintf(right, rn, "%s", bt_state() == BT_CONNECTED ? "Connected" : onoff(settings.bt_on));
@@ -206,6 +280,33 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
         }
         return 0;
     }
+    case K_WIFI:
+        if (i == W_ONOFF) {
+            snprintf(text, tn, "Wi-Fi");
+            snprintf(right, rn, "%s", onoff(settings.wifi_on));
+        } else if (i == W_SYNC) {
+            snprintf(text, tn, "Wi-Fi Sync");
+            return ITEM_SUB;
+        } else if (i == W_SEARCH) {
+            snprintf(text, tn, "Search for Networks");
+            if (wifi_scanning()) snprintf(right, rn, "Searching");
+        } else if (i - W_FIRST_NET < wnet_count) {
+            const wnet_t *w = &wnets[i - W_FIRST_NET];
+            snprintf(text, tn, "%s", w->ssid);
+            const char *st = wifi_current(w->ssid) ? wifi_status_text() : NULL;
+            if (st) snprintf(right, rn, "%s", st);
+            return w->secure ? ITEM_LOCK : 0;
+        }
+        return 0;
+    case K_SERVERS:
+        if (i < server_count) snprintf(text, tn, "%s", servers[i].name);
+        return ITEM_SUB;
+    case K_DLNA:
+        if (!dlna_record((int)v->a, (uint32_t)i, &t)) return 0;
+        snprintf(text, tn, "%s", t.title);
+        if (t.codec == 0) return ITEM_SUB;          /* a folder */
+        if (t.duration_ms) fmt_time(right, rn, t.duration_ms);
+        return 0;
     case K_ABOUT: {
         int mv = hal_battery_mv();
         switch (i) {
@@ -232,7 +333,7 @@ static uint8_t make_label(view_t *v, int i, char *text, size_t tn, char *right, 
 static const row_t *get_row(view_t *v, int i)
 {
     bool cacheable = v->kind != K_SETTINGS && v->kind != K_ABOUT && v->kind != K_MAIN &&
-                     v->kind != K_BLUETOOTH;
+                     v->kind != K_BLUETOOTH && v->kind != K_WIFI;
     if (cacheable)
         for (int k = 0; k < CACHE_N; k++)
             if (cache[k].gen == v->gen && cache[k].idx == i) return &cache[k];
@@ -275,11 +376,11 @@ static void draw_battery(int x, int y, int h)
     }
 }
 
-static void draw_lock(int x, int y, int h)
+static void draw_lock(int x, int y, int h, color_t c)
 {
     int w = h * 3 / 4;
-    gfx_round_rect(x + w / 4, y, w / 2, h / 2, C_TEXT);
-    gfx_fill(x, y + h / 3, w, h - h / 3, C_TEXT);
+    gfx_round_rect(x + w / 4, y, w / 2, h / 2, c);
+    gfx_fill(x, y + h / 3, w, h - h / 3, c);
 }
 
 /* 2-pixel-wide line, for the Bluetooth rune. */
@@ -316,6 +417,31 @@ static bool draw_bt(int x, int y, int h)
     return true;
 }
 
+/* Wi-Fi fan (a dot and two arcs), w wide and h tall: grey while the radio
+ * is on, blue when connected, blinking while joining. Nothing when off. */
+#define WIFI_ICON_W(h) ((h) * 3 / 2)
+static bool draw_wifi(int x, int y, int h)
+{
+    if (!wifi_available()) return false;
+    wifi_state_t st = wifi_state();
+    if (st == WIFI_OFF) return false;
+    color_t c = st == WIFI_READY ? C_BT_LINK
+              : st == WIFI_JOINING && (now_ms / 500) % 2 ? C_BT_LINK : C_BT_ON;
+    int w = WIFI_ICON_W(h), cx = x + w / 2, by = y + h - 1;
+    int r1 = h * 2 / 10, r2a = h * 45 / 100, r2b = h * 62 / 100, r3a = h * 83 / 100, r3b = h;
+    for (int py = y; py <= by; py++) {
+        int dy = by - py;
+        for (int px = x; px < x + w; px++) {
+            int dx = px - cx, d2 = dx * dx + dy * dy;
+            if (d2 <= r1 * r1 ||
+                ((dx < 0 ? -dx : dx) <= dy &&
+                 ((d2 >= r2a * r2a && d2 <= r2b * r2b) || (d2 >= r3a * r3a && d2 < r3b * r3b))))
+                gfx_fill(px, py, 1, 1, c);
+        }
+    }
+    return true;
+}
+
 static void draw_status_icon(int x, int y, int h)
 {
     player_info_t pi;
@@ -335,13 +461,17 @@ static void draw_titlebar(const char *title)
     int ih = UI_TITLE_H / 2;
     int iy = (UI_TITLE_H - ih) / 2;
     draw_status_icon(UI_MARGIN / 2 + 2, iy, ih | 1);
-    if (hal_hold_switch()) draw_lock(UI_MARGIN / 2 + ih + 4, iy - 1, ih + 2);
+    if (hal_hold_switch()) draw_lock(UI_MARGIN / 2 + ih + 4, iy - 1, ih + 2, C_TEXT);
     int bx = LCD_W - UI_MARGIN / 2 - 2 * ih - 4;            /* battery */
     draw_battery(bx, iy, ih);
-    draw_bt(bx - 6 - BT_ICON_W(ih + 2), iy - 1, ih + 2);
-    /* The title is centred in the space between the widest left-hand
-     * icons (state + lock) and the right-hand ones (Bluetooth + battery). */
-    int tx = LCD_W - (bx - 6 - BT_ICON_W(ih + 2)) + 2;
+    int rx = bx - 6;                                        /* radio icons */
+    if (draw_bt(rx - BT_ICON_W(ih + 2), iy - 1, ih + 2)) rx -= BT_ICON_W(ih + 2) + 6;
+    if (draw_wifi(rx - WIFI_ICON_W(ih + 2), iy - 1, ih + 2)) rx -= WIFI_ICON_W(ih + 2) + 6;
+    /* The title is centred between margins as wide as the right-hand icons
+     * (radios + battery), always wider than the left-hand ones (state +
+     * lock); at least as wide as the battery and one radio icon. */
+    if (rx > bx - 12 - BT_ICON_W(ih + 2)) rx = bx - 12 - BT_ICON_W(ih + 2);
+    int tx = LCD_W - rx;
     int ty = (UI_TITLE_H - FONT_TITLE.height) / 2;
     gfx_text_center(&FONT_TITLE, tx, ty, LCD_W - 2 * tx, title, C_TEXT);
 }
@@ -361,9 +491,11 @@ static void draw_list(view_t *v)
     gfx_fill(0, UI_TITLE_H, LCD_W, LCD_H - UI_TITLE_H, C_BG);
     if (v->count == 0) {
         int y = UI_TITLE_H + (LCD_H - UI_TITLE_H) / 2 - FONT_MENU.height;
-        gfx_text_center(&FONT_MENU, 0, y, LCD_W, "No songs", C_DIM);
-        gfx_text_center(&FONT_SMALL, 0, y + FONT_MENU.height, LCD_W,
-                        "Copy music to the card", C_DIM);
+        const char *l1 = "No songs", *l2 = "Copy music to the card";
+        if (v->kind == K_SERVERS) { l1 = "No media servers"; l2 = "Is the server on this network?"; }
+        else if (v->kind == K_DLNA) { l1 = "Nothing to play"; l2 = "No folders or songs the riPod can play"; }
+        gfx_text_center(&FONT_MENU, 0, y, LCD_W, l1, C_DIM);
+        gfx_text_center(&FONT_SMALL, 0, y + FONT_MENU.height, LCD_W, l2, C_DIM);
         return;
     }
     if (v->sel < v->top) v->top = v->sel;
@@ -384,6 +516,11 @@ static void draw_list(view_t *v)
             int ch = UI_ROW_H / 3;
             draw_chevron(rx - ch / 2 - 2, y + (UI_ROW_H - ch) / 2, ch, sel ? C_SEL_TEXT : C_DIM);
             rx -= ch / 2 + 8;
+        }
+        if (row->flags & ITEM_LOCK) {
+            int lh = FONT_SMALL.height * 2 / 3;
+            draw_lock(rx - lh, y + (UI_ROW_H - lh) / 2, lh, sel ? C_SEL_TEXT : C_DIM);
+            rx -= lh + 8;
         }
         if (row->right[0]) {
             int sy = y + (UI_ROW_H - FONT_SMALL.height) / 2;
@@ -470,10 +607,121 @@ static void draw_now_playing(void)
     gfx_text_right(&FONT_SMALL, LCD_W - UI_MARGIN, by + bh + 2, b2, C_TEXT);
 }
 
+/* ---- Password entry --------------------------------------------------
+ * The wheel turns a ring of characters, followed by Join and Delete.
+ * SELECT types the character under the cursor (or runs Join/Delete),
+ * PLAY deletes, PREV/NEXT jump between the sets (a-z, A-Z, 0-9, symbols,
+ * actions) and MENU cancels. */
+static const char *const pw_sets[] = {
+    "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789",
+    " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+};
+#define PW_SETS   4
+#define PW_CHARS  (26 + 26 + 10 + 33)
+#define PW_JOIN   PW_CHARS
+#define PW_DELETE (PW_CHARS + 1)
+#define PW_RING   (PW_CHARS + 2)
+#define PW_MIN    8                         /* WPA2 passphrase length */
+#define PW_MAX    63
+
+static struct {
+    char ssid[33];
+    char text[PW_MAX + 1];
+    int  len, pos;
+} pw;
+
+static int pw_set_start(int set)
+{
+    int a = 0;
+    for (int k = 0; k < set && k < PW_SETS; k++) a += (int)strlen(pw_sets[k]);
+    return a;
+}
+static int pw_set_of(int pos)
+{
+    for (int k = 0; k < PW_SETS; k++) if (pos < pw_set_start(k + 1)) return k;
+    return PW_SETS;                          /* the actions */
+}
+static char pw_char(int pos)
+{
+    int k = pw_set_of(pos);
+    return k < PW_SETS ? pw_sets[k][pos - pw_set_start(k)] : 0;
+}
+static bool pw_valid(void) { return pw.len >= PW_MIN && pw.len <= PW_MAX; }
+
+/* The label of ring position pos, for the strip. */
+static const char *pw_label(int pos, char *b)
+{
+    if (pos == PW_JOIN) return "Join";
+    if (pos == PW_DELETE) return "Delete";
+    b[0] = pw_char(pos);
+    b[1] = 0;
+    return b[0] == ' ' ? "Space" : b;
+}
+
+static void draw_password(void)
+{
+    draw_titlebar("Password");
+    gfx_fill(0, UI_TITLE_H, LCD_W, LCD_H - UI_TITLE_H, C_BG);
+    int x = UI_MARGIN, w = LCD_W - 2 * UI_MARGIN, y = UI_TITLE_H + 8;
+    char b[64];
+    snprintf(b, sizeof b, "For %s", pw.ssid);
+    gfx_text(&FONT_SMALL, x, y, b, C_DIM, w);
+    y += FONT_SMALL.height + 4;
+
+    /* The field: the end of the text if it doesn't fit, then the cursor. */
+    int fh = FONT_MENU.height + 8;
+    gfx_fill(x, y, w, fh, RGB(255, 255, 255));
+    gfx_round_rect(x, y, w, fh, C_BAR_LINE);
+    const char *t = pw.text;
+    while (*t && gfx_text_width(&FONT_MENU, t) > w - 16) t++;
+    int tw = gfx_text(&FONT_MENU, x + 6, y + 4, t, C_TEXT, w - 12);
+    if ((now_ms / 500) % 2 == 0) gfx_fill(x + 6 + tw + 1, y + 4, 2, FONT_MENU.height, C_TEXT);
+    y += fh + 3;
+    snprintf(b, sizeof b, "%d character%s", pw.len, pw.len == 1 ? "" : "s");
+    gfx_text(&FONT_SMALL, x, y, b, C_DIM, w / 2);
+    if (!pw_valid()) gfx_text_right(&FONT_SMALL, LCD_W - UI_MARGIN, y, "8 to 63 to join", C_DIM);
+
+    /* The strip: the selected entry centred, its neighbours either side. */
+    int sh = UI_ROW_H + 6, sy = y + FONT_SMALL.height + 12;
+    gfx_fill(0, sy, LCD_W, sh, C_TRACK);
+    gfx_hline(0, sy, LCD_W, C_BAR_LINE);
+    gfx_hline(0, sy + sh - 1, LCD_W, C_BAR_LINE);
+    char lb[2];
+    const char *lab = pw_label(pw.pos, lb);
+    int cw = FONT_MENU.height + 4;
+    int selw = gfx_text_width(&FONT_MENU, lab) + 12;
+    if (selw < cw) selw = cw;
+    int sx = (LCD_W - selw) / 2;
+    gfx_gradient(sx, sy + 1, selw, sh - 2, C_SEL_TOP, C_SEL_BOT);
+    gfx_text_center(&FONT_MENU, sx, sy + (sh - FONT_MENU.height) / 2, selw, lab, C_SEL_TEXT);
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int edge = dir > 0 ? sx + selw : sx;
+        for (int k = 1; k < 24; k++) {
+            int p = ((pw.pos + dir * k) % PW_RING + PW_RING) % PW_RING;
+            const char *l = pw_label(p, lb);
+            int ew = gfx_text_width(&FONT_MENU, l) + 12;
+            if (ew < cw) ew = cw;
+            int ex = dir > 0 ? edge : edge - ew;
+            if (ex > LCD_W || ex + ew < 0) break;
+            bool action = p >= PW_CHARS;
+            color_t c = p == PW_JOIN && !pw_valid() ? C_BAR_LINE : action ? C_SEL_BOT : C_TEXT;
+            gfx_text_center(&FONT_MENU, ex, sy + (sh - FONT_MENU.height) / 2, ew, l, c);
+            edge = dir > 0 ? ex + ew : ex;
+        }
+    }
+
+    /* What the buttons do. */
+    int hy = LCD_H - 2 * FONT_SMALL.height - 6;
+    gfx_text_center(&FONT_SMALL, 0, hy, LCD_W, "SELECT types  \xC2\xB7  PLAY deletes", C_DIM);
+    gfx_text_center(&FONT_SMALL, 0, hy + FONT_SMALL.height + 2, LCD_W,
+                    "PREV/NEXT: a  A  1  #  Join  \xC2\xB7  MENU cancels", C_DIM);
+}
+
 static void render(void)
 {
     view_t *v = top();
     if (v->kind == K_NOWPLAYING) draw_now_playing();
+    else if (v->kind == K_PASSWORD) draw_password();
     else draw_list(v);
     lcd_update(0, LCD_H);
 }
@@ -495,18 +743,172 @@ static void play_list(uint8_t idx, uint32_t start, uint32_t count, uint32_t at, 
     open_now_playing();
 }
 
+/* ---- Wi-Fi actions ---- */
+
+static void wifi_save_and_join(const char *ssid, const char *pass)
+{
+    snprintf(settings.wifi_ssid, sizeof settings.wifi_ssid, "%s", ssid);
+    snprintf(settings.wifi_pass, sizeof settings.wifi_pass, "%s", pass);
+    settings.wifi_auto = 1;
+    settings_save();
+    wifi_join(ssid, pass);
+}
+
+static void pw_open(const char *ssid)
+{
+    memset(&pw, 0, sizeof pw);
+    snprintf(pw.ssid, sizeof pw.ssid, "%s", ssid);
+    if (!strcmp(ssid, settings.wifi_ssid)) {          /* saved: start from it */
+        snprintf(pw.text, sizeof pw.text, "%s", settings.wifi_pass);
+        pw.len = (int)strlen(pw.text);
+        pw.pos = PW_JOIN;
+    }
+    push(K_PASSWORD, "Password", 1, 0, 0, 0, 0);
+}
+
+static void pw_delete(void)
+{
+    if (pw.len) pw.text[--pw.len] = 0;
+}
+
+static void pw_select(void)
+{
+    if (pw.pos == PW_DELETE) { pw_delete(); return; }
+    if (pw.pos == PW_JOIN) {
+        if (!pw_valid()) return;
+        wifi_save_and_join(pw.ssid, pw.text);
+        memset(&pw, 0, sizeof pw);
+        pop();                                     /* back to the networks */
+        return;
+    }
+    if (pw.len < PW_MAX) {
+        pw.text[pw.len++] = pw_char(pw.pos);
+        pw.text[pw.len] = 0;
+    }
+}
+
+static void pw_jump(int dir)
+{
+    int set = pw_set_of(pw.pos);
+    if (dir < 0 && pw.pos != pw_set_start(set)) { pw.pos = pw_set_start(set); return; }
+    set = (set + dir + PW_SETS + 1) % (PW_SETS + 1);
+    pw.pos = pw_set_start(set);
+}
+
+static void wifi_select(view_t *v, int i)
+{
+    if (i == W_ONOFF) {
+        settings.wifi_on ^= 1;
+        wifi_enable(settings.wifi_on);
+        if (settings.wifi_on) {
+            if (settings.wifi_auto && settings.wifi_ssid[0])
+                wifi_join(settings.wifi_ssid, settings.wifi_pass);
+            wifi_scan();
+        }
+        settings_save();
+    } else if (i == W_SYNC) {
+        app_wifi_sync();
+        return;
+    } else if (i == W_SEARCH) {
+        wifi_scan();
+    } else if (i - W_FIRST_NET < wnet_count) {
+        wnet_t w = wnets[i - W_FIRST_NET];
+        wifi_state_t st = wifi_state();
+        if (wifi_current(w.ssid) && (st == WIFI_READY || st == WIFI_JOINING)) {
+            wifi_leave();                          /* selecting it again: leave */
+            settings.wifi_auto = 0;
+            settings_save();
+        } else if (!w.secure) {
+            wifi_save_and_join(w.ssid, "");
+        } else {
+            pw_open(w.ssid);
+            return;
+        }
+    }
+    v->count = wifi_rows();
+    if (v->sel >= v->count) v->sel = v->count - 1;
+}
+
+/* ---- Media Servers (DLNA) ---- */
+
+static void dlna_progress(uint32_t done, uint32_t total)
+{
+    char b[40];
+    if (total) snprintf(b, sizeof b, "%lu of %lu", (unsigned long)done, (unsigned long)total);
+    else snprintf(b, sizeof b, "%lu", (unsigned long)done);
+    ui_message("Media Servers", "Loading", b);
+}
+
+static void open_servers(void)
+{
+    if (wifi_state() != WIFI_READY) {
+        ui_message("Media Servers", "Not connected", "Join a network in Settings > Wi-Fi");
+        hal_delay_ms(1500);
+        return;
+    }
+    ui_message("Media Servers", "Searching", "Looking for media servers on the network");
+    server_count = dlna_discover(servers, DLNA_MAX_SERVERS, 3000);
+    push(K_SERVERS, "Media Servers", server_count, 0, 0, 0, 0);
+}
+
+/* Lists a server folder into level file `level` and shows it. */
+static void open_folder(const char *title, const char *id, int level)
+{
+    if (level >= DLNA_LEVELS) {
+        ui_message("Media Servers", "Too many folders deep", NULL);
+        hal_delay_ms(1500);
+        return;
+    }
+    ui_message("Media Servers", "Loading", title);
+    int n = dlna_browse(&servers[cur_server], id, level, dlna_progress);
+    if (n < 0) {
+        ui_message("Media Servers", "The server didn't answer", servers[cur_server].name);
+        hal_delay_ms(1500);
+        return;
+    }
+    push(K_DLNA, title, n, (uint32_t)level, 0, 0, 0);
+}
+
+static void dlna_select(view_t *v, int i)
+{
+    static track_t t;
+    if (!dlna_record((int)v->a, (uint32_t)i, &t)) return;
+    if (t.codec == 0) { open_folder(t.title, t.path, (int)v->a + 1); return; }
+    /* A song: queue the folder's songs, from this one. Two queue files
+     * alternate so the player never reads one while it is rewritten. */
+    uint32_t pos;
+    int q = next_queue;
+    int n = dlna_make_queue((int)v->a, (uint32_t)i, q, &pos);
+    if (n <= 0) return;
+    next_queue ^= 1;
+    play_list(IDX_DLNA, (uint32_t)q, (uint32_t)n, pos, settings.shuffle);
+}
+
 static void select_item(view_t *v, int i)
 {
     group_t g;
     switch (v->kind) {
     case K_MAIN:
-        switch (i) {
-        case 0: push(K_MUSIC, "Music", 4, 0, 0, 0, 0); break;
-        case 1: if (lib_track_count()) play_list(IDX_TITLE, 0, lib_track_count(), 0, true); break;
-        case 2: push(K_SETTINGS, "Settings", settings_count(), 0, 0, 0, 0); break;
-        case 3: push(K_ABOUT, "About", 5, 0, 0, 0, 0); break;
-        case 4: open_now_playing(); break;
+        switch (main_item(i)) {
+        case M_MUSIC:      push(K_MUSIC, "Music", 4, 0, 0, 0, 0); break;
+        case M_SHUFFLE:    if (lib_track_count()) play_list(IDX_TITLE, 0, lib_track_count(), 0, true); break;
+        case M_SERVERS:    open_servers(); break;
+        case M_SETTINGS:   push(K_SETTINGS, "Settings", settings_count(), 0, 0, 0, 0); break;
+        case M_ABOUT:      push(K_ABOUT, "About", 5, 0, 0, 0, 0); break;
+        case M_NOWPLAYING: open_now_playing(); break;
         }
+        break;
+    case K_WIFI:
+        wifi_select(v, i);
+        break;
+    case K_SERVERS:
+        if (i < server_count) {
+            cur_server = i;
+            open_folder(servers[i].name, "0", 0);  /* "0": the root folder */
+        }
+        break;
+    case K_DLNA:
+        dlna_select(v, i);
         break;
     case K_MUSIC:
         switch (i) {
@@ -538,7 +940,7 @@ static void select_item(view_t *v, int i)
         break;
     case K_SETTINGS:
         if (i == SET_UPDATE) { app_firmware_update(); return; }
-        if (i == SET_WIFI)   { app_wifi_sync(); return; }
+        if (i == SET_WIFI)   { push(K_WIFI, "Wi-Fi", wifi_rows(), 0, 0, 0, 0); return; }
         switch (i) {
         case 0: settings.shuffle ^= 1; player_set_shuffle(settings.shuffle); break;
         case 1: settings.repeat = (settings.repeat + 1) % 3; player_set_repeat(settings.repeat); break;
@@ -713,10 +1115,28 @@ static void seek_hold(int dir, uint32_t held_ms)
     player_seek_rel(dir * step);
 }
 
+/* The password screen has its own controls (see draw_password). */
+static void password_event(const event_t *e)
+{
+    if (e->type == EV_SCROLL) {
+        pw.pos = ((pw.pos + e->delta) % PW_RING + PW_RING) % PW_RING;
+        if (e->delta && settings.clicker) hal_click();
+    } else if (e->type == EV_CLICK) {
+        switch (e->btn) {
+        case BTN_MENU:   memset(&pw, 0, sizeof pw); pop(); break;
+        case BTN_SELECT: if (settings.clicker) hal_click(); pw_select(); break;
+        case BTN_PLAY:   pw_delete(); break;
+        case BTN_NEXT:   pw_jump(+1); break;
+        case BTN_PREV:   pw_jump(-1); break;
+        }
+    }
+}
+
 void ui_event(const event_t *e)
 {
     view_t *v = top();
     dirty = true;
+    if (v->kind == K_PASSWORD) { password_event(e); return; }
     switch (e->type) {
     case EV_SCROLL:
         if (v->kind == K_NOWPLAYING) {
@@ -773,11 +1193,12 @@ void ui_tick(uint32_t now)
     }
     if (scrub && now > scrub_until) { scrub = false; dirty = true; }
     /* Now Playing and the title-bar status refresh periodically. */
-    if (v->kind == K_BLUETOOTH) {              /* devices appear while searching */
-        int n = bt_rows();
+    if (v->kind == K_BLUETOOTH || v->kind == K_WIFI) {   /* found while searching */
+        int n = v->kind == K_BLUETOOTH ? bt_rows() : wifi_rows();
         if (n != v->count) { v->count = n; if (v->sel >= n) v->sel = n - 1; dirty = true; }
     }
-    uint32_t period = v->kind == K_NOWPLAYING ? 250 : v->kind == K_BLUETOOTH ? 500 : 2000;
+    uint32_t period = v->kind == K_NOWPLAYING || v->kind == K_PASSWORD ? 250
+                    : v->kind == K_BLUETOOTH || v->kind == K_WIFI ? 500 : 2000;
     /* The player runs on the other core: redraw when its state changes. */
     static pstate_t last_state;
     player_info_t pi;
@@ -789,6 +1210,10 @@ void ui_tick(uint32_t now)
     bt_state_t bs = bt_available() ? bt_state() : BT_OFF;
     if (bs != last_bt) { last_bt = bs; dirty = true; }
     if (bs == BT_CONNECTING && period > 500) period = 500;
+    static wifi_state_t last_wifi;              /* and the same for Wi-Fi */
+    wifi_state_t wst = wifi_available() ? wifi_state() : WIFI_OFF;
+    if (wst != last_wifi) { last_wifi = wst; dirty = true; }
+    if (wst == WIFI_JOINING && period > 500) period = 500;
     if (v->kind == K_NOWPLAYING) {
         if (pi.track_seq != np_seq) { np_seq = pi.track_seq; dirty = true; }
         if (vol_until && now >= vol_until) { vol_until = 0; dirty = true; }

@@ -5,16 +5,20 @@ from off-the-shelf modules. A **Pimoroni Pico LiPo 2 XL W** (RP2350B)
 provides the processor, USB-C, LiPo charging and Bluetooth, and drives the
 original click wheel. A new 801860 LiPo sits on the metal back beside
 the boards. Music lives on a 64 GB microSD card (exFAT or FAT32)
-instead of the hard drive. Ogg Vorbis (and WAV) plays through a PCM5102A
-DAC and a TDA1308 headphone amp to the original jack, or to Bluetooth
-headphones. A new 2.0" IPS TFT sits behind the original window. The flex
+instead of the hard drive. MP3, FLAC, Ogg Vorbis and WAV play through a
+PCM5102A DAC and a TDA1308 headphone amp to the original jack, or to
+Bluetooth headphones. Over Wi-Fi it can also stream from a DLNA media
+server on your network. A new 2.0" IPS TFT sits behind the original window. The flex
 cables connect through FPC adapter boards, so there is no fine-pitch
 soldering and no custom PCB.
 
 The interface copies the iPod's menus: Music → Artists / Albums / Songs /
 Genres, Shuffle Songs, Now Playing with scrub and volume, Settings,
-Bluetooth, USB disk mode, Wi-Fi Sync (copy music from a browser over
-Wi-Fi), and firmware updates over USB without opening the case. Holding ▶❙❙ puts it into deep sleep;
+Bluetooth, Wi-Fi (choose a network and type its password with the wheel),
+Media Servers (browse and stream from DLNA servers), USB disk mode, Wi-Fi
+Sync (copy music from a browser over Wi-Fi), and firmware updates over
+USB without opening the case. Bluetooth and Wi-Fi icons in the title bar
+show whether each is on and connected. Holding ▶❙❙ puts it into deep sleep;
 touching the wheel wakes it where it left off.
 
 A splash screen shows at startup and on waking from sleep. It says
@@ -41,9 +45,9 @@ large), for example an owner's name and contact details.
 
 ```sh
 cd firmware
-./scripts/fetch_deps.sh                 # Tremor (Ogg Vorbis) + FatFs
+./scripts/fetch_deps.sh                 # Tremor, minimp3, dr_flac, FatFs
 cmake -B build && cmake --build build -j   # needs PICO_SDK_PATH (Pico SDK 2.2.0+)
-cd sim && ./run_tests.sh /tmp/ipt       # desktop simulator + tests (sox, oggenc)
+cd sim && ./run_tests.sh /tmp/ipt       # simulator + tests (sox, oggenc, ffmpeg, python3)
 ```
 
 ## Simulator
@@ -61,7 +65,7 @@ Needs SDL2 (`sudo apt install libsdl2-dev` on Debian/Ubuntu,
 ```sh
 cd firmware/sim
 make gui                                # -> build/ipodsim-gui
-../tools/make_test_card.sh /tmp/card    # or use any folder of .ogg/.wav files
+../tools/make_test_card.sh /tmp/card    # or use any folder of music files
 ./build/ipodsim-gui /tmp/card
 ```
 
@@ -95,7 +99,7 @@ actions, saves screenshots as `.ppm` files and writes all audio output to
 ```sh
 cd firmware/sim
 make                                    # -> build/ipodsim
-../tools/make_test_card.sh /tmp/card    # test library (needs sox, oggenc), or use any folder of .ogg/.wav
+../tools/make_test_card.sh /tmp/card    # test library (needs sox, oggenc, ffmpeg), or any music folder
 ./build/ipodsim /tmp/card demo.script /tmp/out
 ```
 
@@ -132,7 +136,12 @@ Script commands (one per line, `#` starts a comment):
 | `songs <n>` | Fail unless the library has `<n>` songs |
 
 See `demo.script`, `playall.script`, `sleep.script`, `bt.script`,
-`avrcp.script`, `fw.script` and `wifi.script` for examples.
+`avrcp.script`, `fw.script`, `wifi.script` and `dlna.script` for examples.
+The simulator has three fake Wi-Fi networks: "Home Network" (password
+`abba1234`), "Cafe Free" (open) and "Neighbour" (`letmein1`). Its
+network calls use real sockets, and it sends its DLNA search to the
+address in the `SIM_SSDP` environment variable, so it can browse and
+stream from `fake_dlna.py` (or a real server that answers there).
 `./run_tests.sh [work_dir]` builds every variant and runs all the scripted
 checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
@@ -140,9 +149,10 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 
 | Part | State |
 |---|---|
-| UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
+| UI, library scan/sort/browse, tag parsing, playback control, MP3/FLAC/Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
 | Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA to the PCM5102A, ST7789, SD SPI, USB MSC and reset interface, deep sleep, battery) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** |
 | Bluetooth audio (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio). |
-| Wi-Fi Sync (`src/core/websync.c`, `src/target/wifi_sync.c`) | Upload page and HTTP server run in the simulator (uploads, unsafe names, rescan), and over real TCP in a host test. The lwIP and Wi-Fi code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#wi-fi-sync). |
+| Wi-Fi: networks, password entry, Wi-Fi Sync (`src/core/ui.c`, `websync.c`, `src/target/wifi.c`) | Menus, password entry, upload page and HTTP server run in the simulator against fake networks. The lwIP and Wi-Fi code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#wi-fi). |
+| Media Servers / DLNA (`src/core/dlna.c`, `http.c`, `stream.c`) | Discovery, browsing and streaming run in the simulator over real sockets against a local test server. The lwIP client code builds, but **has not run on hardware or against real servers.** See [FIRMWARE.md](docs/FIRMWARE.md#media-servers-dlna). |
 | Click-wheel protocol | Packet format from Rockbox. Edge, voltage and idle level need confirming with a logic analyser (HARDWARE.md §7.1). |

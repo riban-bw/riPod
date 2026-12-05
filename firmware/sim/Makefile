@@ -2,6 +2,7 @@
 # `make gui` / `make fatgui` add the interactive SDL2 window (needs libsdl2-dev).
 CC      ?= cc
 TREMOR  := ../third_party/tremor
+DECODERS := -I../third_party/minimp3 -I../third_party/dr_libs
 CORE    := ../src/core
 BUILD   := build
 
@@ -11,7 +12,7 @@ CORE_SRC   := $(wildcard $(CORE)/*.c)
 SIM_SRC    := sim_main.c sim_hal.c
 
 CFLAGS  += $(EXTRA) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-           -I$(CORE) -I$(TREMOR) -DHAVE_ALLOCA_H -fsanitize=address,undefined
+           -I$(CORE) -I$(TREMOR) $(DECODERS) -DHAVE_ALLOCA_H -fsanitize=address,undefined
 TFLAGS  := -O2 -g -w -I$(TREMOR) -DHAVE_ALLOCA_H -fsanitize=address
 
 OBJS := $(addprefix $(BUILD)/core_,$(notdir $(CORE_SRC:.c=.o))) \
@@ -23,12 +24,20 @@ $(BUILD)/ipodsim: $(OBJS)
 
 $(BUILD)/core_%.o: $(CORE)/%.c $(wildcard $(CORE)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
+# The third-party decoders (minimp3, dr_flac): AddressSanitizer, but not
+# UBSan, whose reports there are about the libraries' deliberate tricks.
+$(BUILD)/core_codec_impl.o: $(CORE)/codec_impl.c | $(BUILD)
+	$(CC) $(CFLAGS) -fno-sanitize=undefined -w -c -o $@ $<
 $(BUILD)/tremor_%.o: $(TREMOR)/%.c | $(BUILD)
 	$(CC) $(TFLAGS) -c -o $@ $<
-$(BUILD)/%.o: %.c sim.h | $(BUILD)
+$(BUILD)/%.o: %.c sim.h $(wildcard $(CORE)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(BUILD):
 	mkdir -p $@
+
+# Decoder checks (run_tests.sh): the core and the simulator HAL.
+$(BUILD)/test_codec: $(filter-out $(BUILD)/sim_main.o,$(OBJS)) $(BUILD)/test_codec.o
+	$(CC) $(CFLAGS) -o $@ $^ -lm
 
 # ---- FatFs-backed variants: same core, but files live in an exFAT image ----
 FATFS_SRC := ../third_party/fatfs/source
@@ -52,9 +61,9 @@ $(FBUILD)/diskio_image.o: diskio_image.c $(FBUILD)/fatfs/ff.h
 	$(CC) $(FFLAGS) -c -o $@ $<
 $(FBUILD)/vfs_fatfs.o: ../src/target/vfs_fatfs.c $(FBUILD)/fatfs/ff.h
 	$(CC) $(FFLAGS) -Wall -Wextra -c -o $@ $<
-$(FBUILD)/sim_hal.o: sim_hal.c sim.h
+$(FBUILD)/sim_hal.o: sim_hal.c sim.h $(wildcard $(CORE)/*.h)
 	$(CC) $(CFLAGS) -DSIM_FATFS -c -o $@ $<
-$(FBUILD)/sim_main.o: sim_main.c sim.h
+$(FBUILD)/sim_main.o: sim_main.c sim.h $(wildcard $(CORE)/*.h)
 	$(CC) $(CFLAGS) -DSIM_FATFS -c -o $@ $<
 
 $(FBUILD)/mkimage: mkimage.c $(FAT_OBJS)
@@ -70,11 +79,11 @@ fatsim: $(FBUILD)/ipodsim $(FBUILD)/mkimage
 SDL_CFLAGS = $(shell pkg-config --cflags sdl2 2>/dev/null || sdl2-config --cflags)
 SDL_LIBS   = $(shell pkg-config --libs sdl2 2>/dev/null || sdl2-config --libs)
 
-$(BUILD)/sim_gui.o: sim_gui.c sim.h | $(BUILD)
+$(BUILD)/sim_gui.o: sim_gui.c sim.h $(wildcard $(CORE)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -c -o $@ $<
 $(BUILD)/ipodsim-gui: $(filter-out $(BUILD)/sim_main.o,$(OBJS)) $(BUILD)/sim_gui.o
 	$(CC) $(CFLAGS) -o $@ $^ $(SDL_LIBS) -lm
-$(FBUILD)/sim_gui.o: sim_gui.c sim.h
+$(FBUILD)/sim_gui.o: sim_gui.c sim.h $(wildcard $(CORE)/*.h)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DSIM_FATFS -c -o $@ $<
 $(FBUILD)/ipodsim-gui: $(filter-out $(BUILD)/sim_hal.o $(BUILD)/sim_main.o,$(OBJS)) \
                        $(FBUILD)/sim_hal.o $(FBUILD)/sim_gui.o $(FBUILD)/vfs_fatfs.o $(FAT_OBJS)
