@@ -1,11 +1,14 @@
-/* I2S output to the TLV320DAC3100: PIO state machine fed by one DMA channel
+/* I2S output to the PCM5102A DAC: PIO state machine fed by one DMA channel
  * from a ring of buffers. Runs entirely on core 1 (the DMA IRQ is enabled
- * there, and the codec's I2C is only used from here). When the ring is
- * empty or paused a silence buffer keeps BCLK/LRCK running so the codec's
- * PLL, which runs from BCLK, stays locked (no pops on resume).
+ * there). When the ring is empty or paused a silence buffer keeps
+ * BCLK/LRCK running so the DAC's PLL, which runs from BCLK, stays locked:
+ * the PCM5102A powers down and pops if its clocks stop.
  *
- * The codec's PLL needs BCLK >= 512 kHz, i.e. fs >= 16 kHz. Lower rates
- * (8 to 12 kHz files) are sent at 2x or 3x with each frame repeated.
+ * The DAC has no control bus. It detects the sample rate by itself, and
+ * its XSMT pin (PIN_DAC_XSMT) soft-mutes it.
+ *
+ * Rates below DAC_MIN_FS (8 to 24 kHz files) are sent at 2x to 4x with
+ * each frame repeated, so BCLK stays at or above 1 MHz.
  *
  * In Bluetooth builds the ring has a second consumer: when the sink is
  * Bluetooth the DMA plays silence and the A2DP encoder (core 0) drains the
@@ -14,16 +17,23 @@
 #include "audio_i2s.pio.h"
 #include "audio_sink.h"
 #include "board.h"
-#include "codec_tlv320.h"
-#include "codec_tlv320_clk.h"
 #include "config.h"
 #include "hal.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
+#include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "hardware/sync.h"
 #include "pico/critical_section.h"
+
+/* Lowest rate sent to the DAC. The PCM5102A's BCLK PLL is specified for
+ * 32 x fs, but low bit clocks are its weakest case: keeping BCLK at or
+ * above 1.024 MHz (32 kHz) stays well clear. VERIFY on hardware with an
+ * 8 kHz file; 16000 would also do if the DAC locks there. */
+#ifndef DAC_MIN_FS
+#define DAC_MIN_FS 32000u
+#endif
 
 static int16_t  bufs[AUDIO_NUM_BUFS][AUDIO_BUF_FRAMES * 2] __attribute__((aligned(4)));
 static int      lens[AUDIO_NUM_BUFS];
@@ -34,7 +44,6 @@ static volatile bool paused = true;
 static volatile bool sink_bt;
 static uint32_t rate = 44100;            /* I2S rate (after upsampling) */
 static int      up = 1;                  /* I2S frames per source frame */
-static bool     codec_ok;
 static volatile bool out_want, out_on;   /* headphone output unmuted    */
 static critical_section_t cs;
 static uint32_t silence[256];
@@ -85,6 +94,9 @@ void audio_init(void)
     pio_sm_set_consecutive_pindirs(AUDIO_PIO, sm, PIN_I2S_DIN, 1, true);
     pio_sm_set_consecutive_pindirs(AUDIO_PIO, sm, PIN_I2S_BCLK, 2, true);
     pio_sm_exec(AUDIO_PIO, sm, pio_encode_jmp(off + audio_i2s_offset_entry_point));
+    gpio_init(PIN_DAC_XSMT);                        /* muted until playback */
+    gpio_set_dir(PIN_DAC_XSMT, true);
+    gpio_put(PIN_DAC_XSMT, 0);
     audio_set_rate(44100);
     pio_sm_set_enabled(AUDIO_PIO, sm, true);
 
@@ -99,10 +111,7 @@ void audio_init(void)
     irq_set_exclusive_handler(DMA_IRQ_0, audio_dma_isr);
     dma_channel_set_irq0_enabled(dma_ch, true);
     irq_set_enabled(DMA_IRQ_0, true);
-    start_dma(silence, sizeof silence / 4);
-
-    /* BCLK is running now, so the codec's PLL can lock. */
-    codec_ok = codec_init() && codec_set_rate(rate);
+    start_dma(silence, sizeof silence / 4);         /* BCLK runs from now on */
 }
 
 void audio_output_enable(bool on) { out_want = on; }
@@ -111,21 +120,40 @@ void audio_task(void)
 {
     if (out_want != out_on) {
         out_on = out_want;
-        if (codec_ok) codec_mute(!out_on);
+        gpio_put(PIN_DAC_XSMT, out_on);
     }
+}
+
+void audio_shutdown(void)
+{
+    gpio_put(PIN_DAC_XSMT, 0);
+    out_on = false;
+    sleep_ms(20);                       /* soft-mute ramp */
 }
 
 void audio_set_rate(uint32_t hz)
 {
     /* PIO runs at 64 x fs. The fractional divider adds a little jitter that
-     * the codec's PLL tolerates; for 44.1k-family purity run clk_sys at a
-     * multiple (see docs/FIRMWARE.md). */
+     * the DAC's PLL tolerates; for 44.1k-family purity run clk_sys at a
+     * multiple (see docs/FIRMWARE.md). The player only changes the rate
+     * with the ring drained; the DAC is muted while its PLL relocks. */
     if (!hz) return;
-    for (up = 1; hz * (uint32_t)up < TLV_MIN_FS; up++) {}
-    rate = hz * (uint32_t)up;
+    int u;
+    for (u = 1; hz * (uint32_t)u < DAC_MIN_FS; u++) {}
+    uint32_t r = hz * (uint32_t)u;
+    bool live = out_on && r != rate;    /* audible: mute around the change */
+    if (live) {
+        gpio_put(PIN_DAC_XSMT, 0);
+        sleep_ms(10);                   /* soft-mute ramp */
+    }
+    up = u;
+    rate = r;
     float div = (float)clock_get_hz(clk_sys) / (float)(rate * 64u);
     pio_sm_set_clkdiv(AUDIO_PIO, sm, div);
-    if (codec_ok) codec_set_rate(rate);
+    if (live) {
+        sleep_ms(20);                   /* PLL relock (VERIFY) */
+        gpio_put(PIN_DAC_XSMT, 1);
+    }
 }
 
 int16_t *audio_buffer_get(void)

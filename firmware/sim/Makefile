@@ -84,12 +84,6 @@ gui: $(BUILD)/ipodsim-gui
 fatgui: $(FBUILD)/ipodsim-gui $(FBUILD)/mkimage
 .PHONY: gui fatgui
 
-# ---- Host test of the TLV320DAC3100 clock solver (target code) ----
-$(BUILD)/test_codec_clk: test_codec_clk.c ../src/target/codec_tlv320_clk.h | $(BUILD)
-	$(CC) -O2 -Wall -Wextra -o $@ $<
-test_codec_clk: $(BUILD)/test_codec_clk
-.PHONY: test_codec_clk
-
 clean:
 	rm -rf build build-fatfs
 .PHONY: clean

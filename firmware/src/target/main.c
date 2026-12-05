@@ -33,7 +33,7 @@ static void core1_main(void)
     audio_init();                 /* DMA IRQ is bound to this core */
     for (;;) {
         player_task();
-        audio_task();             /* headphone mute/unmute over I2C */
+        audio_task();             /* headphone mute/unmute (DAC XSMT) */
         /* Wake on the audio DMA IRQ or a new command; at most 1 ms. */
         best_effort_wfe_or_timeout(make_timeout_time_ms(1));
     }

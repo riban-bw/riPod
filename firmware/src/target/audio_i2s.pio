@@ -1,4 +1,4 @@
-; 16-bit stereo I2S transmitter, 32 BCLK per frame (the TLV320DAC3100 PLL
+; 16-bit stereo I2S transmitter, 32 BCLK per frame (the PCM5102A's PLL
 ; runs from this BCLK).
 ; Adapted from pico-extras audio_i2s.pio (BSD-3-Clause, Raspberry Pi Ltd).
 ;

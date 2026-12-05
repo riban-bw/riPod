@@ -25,12 +25,6 @@
 #define PIN_LCD_BL      9       /* PWM 4B -> backlight N-MOSFET gate         */
 #define LCD_SPI_HZ      62500000
 
-/* TLV320DAC3100 control on I2C0 (also the board's Qw/ST connector) */
-#define CODEC_I2C       i2c0
-#define PIN_I2C_SDA     4
-#define PIN_I2C_SCL     5
-#define CODEC_I2C_HZ    400000
-
 /* Click wheel: DATA and CLK must be consecutive (PIO `wait pin`).
  * CLK is also the wake-up source from deep sleep. */
 #define PIN_WHEEL_DATA  10
@@ -50,15 +44,17 @@
 #define HOLD_ACTIVE_LOW 1
 #define PIN_PIEZO       17      /* PWM 0B -> piezo via NPN                   */
 
-/* I2S to the TLV320DAC3100: BCLK and LRCK must be consecutive (PIO
- * side-set). The codec's PLL runs from BCLK, so MCLK is not used. */
+/* I2S to the PCM5102A DAC board, whose line output feeds the TDA1308
+ * headphone amp board. BCLK and LRCK must be consecutive (PIO side-set).
+ * The DAC's PLL runs from BCLK (its SCK pin is tied to GND), so there is
+ * no MCLK, and it has no control bus: XSMT is its only control. */
 #define PIN_I2S_DIN     18
 #define PIN_I2S_BCLK    19
 #define PIN_I2S_LRCK    20
-#define PIN_CODEC_RST   21      /* TLV320DAC3100 RST, active low             */
+#define PIN_DAC_XSMT    21      /* PCM5102A XSMT: high = play, low = soft mute */
 
 /* Peripheral power: P-MOSFET high-side switch that feeds the display
- * logic, the microSD card and the DAC from 3V3. Low = on. A 100k pull-up
+ * logic, the microSD card, the DAC and the headphone amp from 3V3. Low = on. A 100k pull-up
  * on the gate keeps it off while the RP2350 sleeps. */
 #define PIN_PERIPH_EN_N 22
 
@@ -76,15 +72,7 @@
 #define CHG_STAT_WIRED  1
 #endif
 
-/* MAX17048 fuel gauge on its own bus, I2C1, owned by core 0. Its pull-ups
- * go to the always-on 3V3 so it keeps tracking while the player sleeps
- * (the DAC's I2C0 pull-ups lose power then). */
-#define GAUGE_I2C       i2c1
-#define PIN_GAUGE_SDA   34
-#define PIN_GAUGE_SCL   35
-#define GAUGE_I2C_HZ    100000
-
-/* Spare on the headers: GP27, GP28, GP31-33, GP36-39, GP44-46.
+/* Spare on the headers: GP4, GP5, GP27, GP28, GP31-39, GP44-46.
  * Suggested: GP27 for the headphone jack's detect switch (not used yet). */
 
 /* PIO allocation. The CYW43 driver claims a free state machine on any PIO

@@ -87,7 +87,7 @@ void hal_click(void) {}
 
 /* ---------------- power ---------------- */
 int  hal_battery_mv(void) { return 3920; }
-int  hal_battery_pct(void) { return -1; }    /* no fuel gauge: UI uses the voltage */
+int  hal_battery_pct(void) { return -1; }    /* unknown: UI uses the voltage */
 bool hal_charging(void) { return false; }
 bool hal_usb_present(void) { return false; }
 void hal_power_off(void) { printf("[sim] power off requested\n"); }

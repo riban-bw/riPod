@@ -26,10 +26,8 @@ firmware/
 │   ├── board.h               pin map
 │   ├── main.c                core 0 = UI + Bluetooth, core 1 = audio
 │   ├── clickwheel.c/.pio     PIO receiver for the wheel's serial packets
-│   ├── audio_i2s.c/.pio      PIO I2S + DMA ring buffer, low-rate upsampling
-│   ├── codec_tlv320.c        TLV320DAC3100 setup over I2C (PLL from BCLK)
-│   ├── codec_tlv320_clk.h    clock-tree solver (also tested on the host)
-│   ├── fuel_gauge.c          MAX17048 state of charge over I2C1
+│   ├── audio_i2s.c/.pio      PIO I2S + DMA ring buffer to the PCM5102A,
+│   │                         low-rate upsampling, XSMT mute
 │   ├── lcd_st7789.c          SPI + DMA TFT driver
 │   ├── sd_spi.c              SD card SPI driver + FatFs diskio
 │   ├── vfs_fatfs.c           vfs.h on FatFs
@@ -75,8 +73,7 @@ Useful `-D` options (add them with `target_compile_definitions` or `CFLAGS`):
 | `WHEEL_INVERT` | `0` | Reverse scroll direction |
 | `WHEEL_SAMPLE_FALLING` | `0` | Sample wheel DATA on the falling CLK edge |
 | `WHEEL_DEBUG` | `0` | Print raw wheel packets on the UART |
-| `CODEC_DAC_HALF_DB` | `0` | TLV320 DAC gain in 0.5 dB steps (e.g. `-12` = −6 dB) |
-| `CODEC_HP_GAIN_DB` | `0` | TLV320 headphone driver gain, 0–9 dB |
+| `DAC_MIN_FS` | `32000` | Lowest I2S rate sent to the PCM5102A; slower files are repeated 2–4× |
 
 ## Updating the firmware
 
@@ -131,19 +128,16 @@ Notes:
 ## Power, sleep and battery
 
 * **Sleep** (hold ▶❙❙ for 2 s, or HOLD on at boot): `hal_power_off()`
-  stops core 1, powers the codec's headphone drivers down, shuts the radio
+  stops core 1, soft-mutes the DAC (`audio_shutdown()`), shuts the radio
   down, makes every peripheral pin high-impedance, turns the peripheral
   switch off (GP22 high) and puts the RP2350 into POWMAN state P1.7. The
   wheel's CLK (GP11) falling edge wakes it. Waking is a cold boot;
   `app_init()` restores the resume point. On the target `hal_power_off()`
   never returns; in the simulator it does, and the app shows its sleeping
   state instead.
-* **Battery:** the MAX17048 fuel gauge on I2C1 (GP34/35, address 0x36)
-  gives the state of charge (`hal_battery_pct()`) and cell voltage. It is
-  probed at boot by its VERSION register, and read at most every 2 s from
-  core 0. If it is missing, `hal_battery_pct()` returns −1, the voltage
-  comes from GP43 (ADC3 on the RP2350B, VBAT ÷ 3, filtered) and the UI
-  estimates the percentage from it.
+* **Battery:** there is no fuel gauge. The voltage comes from GP43
+  (ADC3 on the RP2350B, VBAT ÷ 3, filtered), `hal_battery_pct()` returns
+  −1, and the UI estimates the percentage from the voltage.
 * **USB present:** read from the radio's WL_GPIO2 with
   `cyw43_arch_gpio_get()`, cached for 250 ms, core 0 only. It reads false
   if the radio failed to start.
@@ -152,22 +146,27 @@ Notes:
   `CHG_STAT_WIRED=0` falls back to USB present and battery below 4.15 V
   (with 50 mV hysteresis).
 
-## Audio output (TLV320DAC3100)
+## Audio output (PCM5102A → TDA1308)
 
-* **Clocks:** no MCLK. The codec's PLL runs from BCLK (32 × fs).
-  `tlv_clk_solve()` picks R, J, NDAC, MDAC and DOSR for each rate within
-  the datasheet limits, preferring a power-of-two DOSR and
-  MDAC × DOSR ≥ 256. `sim/test_codec_clk.c` checks every rate from 8 to
-  192 kHz.
-* **Low rates:** the PLL needs BCLK ≥ 512 kHz (fs ≥ 16 kHz). For 8–12 kHz
-  files, `audio_set_rate()` runs I2S at 2× or 3× and `audio_buffer_put()`
-  repeats each frame. `audio_buffer_frames()` tells the player to decode
-  fewer frames per buffer to leave room.
-* **Threading:** I2C to the codec happens only on core 1:
-  `audio_set_rate()` from the player, and `audio_task()` from core 1's
-  loop to apply mute changes requested from either core
-  (`audio_output_enable()`). During sleep, core 0 calls
-  `codec_shutdown()` after stopping core 1.
+* **No control bus.** The PCM5102A detects the sample rate by itself and
+  its PLL runs from BCLK (32 × fs), so there is no MCLK and no register
+  setup. The firmware's only control is **XSMT** on GP21: high plays, low
+  soft-mutes. The TDA1308 headphone amp has no control at all; it is
+  powered from the switched rail.
+* **Low rates:** to keep BCLK at 1 MHz or more, rates below `DAC_MIN_FS`
+  (32 kHz) are sent at 2–4×: `audio_set_rate()` raises the I2S rate and
+  `audio_buffer_put()` repeats each frame. `audio_buffer_frames()` tells
+  the player to decode fewer frames per buffer to leave room.
+  **⚠ verify** on hardware with an 8 kHz file; 16 kHz may also work.
+* **Rate changes:** the player drains the ring first. If the output is
+  unmuted, `audio_set_rate()` mutes the DAC, waits 10 ms for the ramp,
+  retunes the PIO divider, waits 20 ms for the DAC's PLL to relock, and
+  unmutes.
+* **Threading:** XSMT is driven only from core 1: by `audio_set_rate()`
+  from the player, and by `audio_task()` from core 1's loop to apply mute
+  changes requested from either core (`audio_output_enable()`). Before
+  sleep or a reboot, core 0 stops core 1 and calls `audio_shutdown()`,
+  which mutes the DAC and waits for the ramp before the rail goes off.
 * **Mute:** the DAC is soft-muted while paused or stopped and while
   audio goes to a Bluetooth headset.
 
@@ -227,7 +226,6 @@ cd firmware/sim
 make                     # headless build -> build/ipodsim
 make fatsim              # FatFs + disk image build, plus mkimage -> build-fatfs/
 make gui                 # interactive SDL2 window -> build/ipodsim-gui
-make test_codec_clk      # TLV320 clock solver test -> build/test_codec_clk
 ./run_tests.sh /tmp/ipt  # needs sox + oggenc to generate the test card
 ```
 
@@ -243,8 +241,6 @@ The simulator compiles `src/core` and Tremor unchanged (with
 AddressSanitizer). It replaces the HAL with a virtual clock, scripted wheel
 input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 
-* a valid TLV320DAC3100 clock setup for every sample rate (host build of
-  the target's `codec_tlv320_clk.h`);
 * a scripted UI walkthrough (menus, playback, volume, scrub, skip,
   settings, hold switch);
 * playback of every file in the test library: Vorbis at 44.1 and 48 kHz
@@ -277,7 +273,7 @@ app_tick() every 0.5 ms                       player_task() loop, WFE-paced
   input_feed() → events                         codec_read() → Tremor
   ui_event() → player_*() ──commands──►         volume → audio_buffer_put()
   ui_tick() → render → lcd_update()             DMA IRQ → PIO0 I2S
-  bt (BTstack, CYW43 background IRQ)            audio_task() → codec I2C
+  bt (BTstack, CYW43 background IRQ)            audio_task() → DAC XSMT
   ◄──── player_get_info() (seqlock snapshot) ── info: track, pos, state
   usb_task() (disk mode)
 Both cores use FatFs. Volume access is serialised by FF_FS_REENTRANT mutexes,
@@ -287,9 +283,9 @@ and each core has its own file handles (lib_handle_t).
 * **Audio buffering:** 8 × 1024-frame buffers (186 ms at 44.1 kHz). This
   absorbs SD latency while the UI reads the library. When the ring is
   empty or paused, the DMA plays a silence buffer so BCLK keeps running
-  (the codec's PLL stays locked, no pops).
+  (the DAC's PLL stays locked, no pops).
 * **Sample-rate changes** wait for the ring to drain, then retune the PIO
-  clock divider and reprogram the codec's PLL. Tracks at the same rate
+  clock divider, with the DAC muted while its PLL relocks. Tracks at the same rate
   play gaplessly.
 * **Elapsed time** = decoded frames − frames still queued. This keeps
   Now Playing in sync with what you hear.

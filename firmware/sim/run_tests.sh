@@ -8,9 +8,6 @@ mkdir -p "$W"
 make -s -j8 && make -s -j8 fatsim
 ../tools/make_test_card.sh "$W/card" >/dev/null
 
-echo "== TLV320DAC3100 clock setup for every sample rate"
-make -s test_codec_clk && ./build/test_codec_clk | tail -1
-
 echo "== UI walkthrough (TFT, POSIX files)"
 ./build/ipodsim "$W/card" demo.script "$W/tft" | grep -E "produced|FAIL"
 cp -r "$W/card/.ripod" "$W/db_ref"

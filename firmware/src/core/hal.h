@@ -31,8 +31,8 @@ void hal_click(void);                   /* short piezo tick                   */
 
 /* ---- power ---- */
 int  hal_battery_mv(void);
-int  hal_battery_pct(void);              /* fuel gauge state of charge, 0..100;
-                                           -1 if there is no gauge            */
+int  hal_battery_pct(void);              /* measured state of charge, 0..100;
+                                           -1 if unknown (UI uses the voltage) */
 bool hal_charging(void);
 bool hal_usb_present(void);
 void hal_reboot(bool bootloader);       /* restart, into the RP2350's USB

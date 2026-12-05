@@ -28,8 +28,6 @@ set(TARGET_SRC
     src/target/hal_rp2350.c
     src/target/clickwheel.c
     src/target/audio_i2s.c
-    src/target/codec_tlv320.c
-    src/target/fuel_gauge.c
     src/target/usb_reset.c
     src/target/lcd_st7789.c
     src/target/sd_spi.c
@@ -62,7 +60,7 @@ set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} PROPERTIES COMPILE_OPTION
 
 target_link_libraries(ripod
     pico_stdlib pico_multicore pico_flash
-    hardware_spi hardware_i2c hardware_dma hardware_pio hardware_pwm hardware_adc
+    hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc
     hardware_clocks hardware_powman
     tinyusb_device
     pico_cyw43_arch_none            # Bluetooth only: background async context, no lwIP

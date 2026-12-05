@@ -7,18 +7,15 @@
  *   - "Off" (hold PLAY) is RP2350 deep sleep: POWMAN state P1.7 with only
  *     the always-on domain powered, woken by the click wheel's CLK line.
  *     The 3V3 rail and the wheel stay powered. The display, microSD card
- *     and DAC are on a P-MOSFET switch (PIN_PERIPH_EN_N) that is turned
+ *     DAC and headphone amp are on a P-MOSFET switch (PIN_PERIPH_EN_N) that is turned
  *     off first, and the radio is shut down. Waking reboots the firmware,
  *     which resumes where it left off.
  *   - Charging is done by the board's MCP73831 whenever USB is plugged in,
- *     awake or asleep. Its STAT pin is wired to GP26 (charging / charged),
- *     and a MAX17048 fuel gauge on I2C1 gives the state of charge. Both
- *     are optional: without them the firmware falls back to the battery
- *     voltage on GP43. */
+ *     awake or asleep. Its STAT pin is wired to GP26 (charging / charged);
+ *     without it the firmware guesses from the battery voltage on GP43,
+ *     which is also what the battery level comes from. */
 #include "audio_sink.h"
 #include "board.h"
-#include "codec_tlv320.h"
-#include "fuel_gauge.h"
 #include "usb_reset.h"
 #include "hal.h"
 #include "target.h"
@@ -52,10 +49,10 @@ static void in_pullup(uint pin)
 
 void board_init(void)
 {
-    /* Hold the DAC in reset, then power the peripherals. */
-    gpio_init(PIN_CODEC_RST);
-    gpio_set_dir(PIN_CODEC_RST, true);
-    gpio_put(PIN_CODEC_RST, 0);
+    /* Keep the DAC muted, then power the peripherals. */
+    gpio_init(PIN_DAC_XSMT);
+    gpio_set_dir(PIN_DAC_XSMT, true);
+    gpio_put(PIN_DAC_XSMT, 0);
     gpio_init(PIN_PERIPH_EN_N);
     gpio_set_dir(PIN_PERIPH_EN_N, true);
     gpio_put(PIN_PERIPH_EN_N, 0);
@@ -65,7 +62,6 @@ void board_init(void)
 
     adc_init();
     adc_gpio_init(PIN_VBAT_SENSE);
-    fuel_gauge_init();
 
 #if CHG_STAT_WIRED
     gpio_init(PIN_CHG_STAT);              /* driven by the 12k / 20k divider */
@@ -106,10 +102,6 @@ static int vbat_filt;
 
 int hal_battery_mv(void)
 {
-    if (fuel_gauge_present()) {
-        int mv = fuel_gauge_mv();
-        if (mv) return vbat_filt = mv;
-    }
     /* GP43 sees VBAT / 3 (1M5 / 750k on the board, switched by 3V3). */
     adc_select_input(VBAT_ADC_INPUT);
     uint32_t sum = 0;
@@ -136,7 +128,7 @@ bool hal_usb_present(void)
     return usb;
 }
 
-int hal_battery_pct(void) { return fuel_gauge_pct(); }
+int hal_battery_pct(void) { return -1; }   /* no fuel gauge: the UI uses the voltage */
 
 /* With the STAT wire, the charger says so: low = charging. (STAT is also
  * low without USB, hence the VBUS check.) Without it, infer charging from
@@ -171,7 +163,7 @@ void board_amp_update(void) { audio_output_enable(amp_wanted && !audio_sink_is_b
 static const uint8_t periph_pins[] = {
     PIN_LCD_SCK, PIN_LCD_MOSI, PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_RST, PIN_LCD_BL,
     PIN_SD_SCK, PIN_SD_MOSI, PIN_SD_MISO, PIN_SD_CS,
-    PIN_I2C_SDA, PIN_I2C_SCL, PIN_I2S_DIN, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_CODEC_RST,
+    PIN_I2S_DIN, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_DAC_XSMT,
     PIN_PIEZO,
 };
 
@@ -206,7 +198,7 @@ void hal_reboot(bool bootloader)
 {
     hal_audio_amp(false);
     multicore_reset_core1();
-    codec_shutdown();
+    audio_shutdown();
     if (bt_radio_ok()) cyw43_arch_deinit();
     printf("reboot%s\n", bootloader ? " to the USB bootloader" : "");
     uart_tx_wait_blocking(uart0);
@@ -218,16 +210,16 @@ void hal_reboot(bool bootloader)
 void hal_power_off(void)
 {
     hal_audio_amp(false);
-    /* Stop the audio core (I2S DMA, codec I2C), then quiet the codec. */
+    /* Stop the audio core (I2S DMA), then mute the DAC. */
     multicore_reset_core1();
-    codec_shutdown();
+    audio_shutdown();
     if (bt_radio_ok()) cyw43_arch_deinit();          /* WL_ON low */
 
     for (unsigned i = 0; i < sizeof periph_pins; i++) {
         gpio_init(periph_pins[i]);                    /* SIO input */
         gpio_disable_pulls(periph_pins[i]);
     }
-    gpio_put(PIN_PERIPH_EN_N, 1);                     /* display, SD, DAC off */
+    gpio_put(PIN_PERIPH_EN_N, 1);                     /* display, SD, DAC, amp off */
 
     uart_tx_wait_blocking(uart0);
     sleep_until_wheel();

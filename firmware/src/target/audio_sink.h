@@ -11,10 +11,14 @@ bool     audio_sink_is_bt(void);
 int      audio_pull(int16_t *dst, int frames);
 uint32_t audio_rate(void);                    /* rate sent (after upsampling) */
 
-/* Headphone output on/off (codec mute). Safe from either core; applied by
- * audio_task(), which core 1 calls from its loop. */
+/* Headphone output on/off (the DAC's XSMT soft mute). Safe from either
+ * core; applied by audio_task(), which core 1 calls from its loop. */
 void     audio_output_enable(bool on);
 void     audio_task(void);
+
+/* Mutes the DAC and waits for its soft-mute ramp, before its power is cut.
+ * Core 0, after core 1 has been stopped. */
+void     audio_shutdown(void);
 
 /* Re-evaluates the headphone output after a sink change. */
 void     board_amp_update(void);

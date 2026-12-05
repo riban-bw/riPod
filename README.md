@@ -5,8 +5,8 @@ from off-the-shelf modules. A **Pimoroni Pico LiPo 2 XL W** (RP2350B)
 provides the processor, USB-C, LiPo charging and Bluetooth, and drives the
 original click wheel. A new 801860 LiPo sits on the metal back beside
 the boards. Music lives on a 64 GB microSD card (exFAT or FAT32)
-instead of the hard drive. Ogg Vorbis (and WAV) plays through a
-TLV320DAC3100 DAC/headphone amp to the original jack, or to Bluetooth
+instead of the hard drive. Ogg Vorbis (and WAV) plays through a PCM5102A
+DAC and a TDA1308 headphone amp to the original jack, or to Bluetooth
 headphones. A new 2.0" IPS TFT sits behind the original window. The flex
 cables connect through FPC adapter boards, so there is no fine-pitch
 soldering and no custom PCB.
@@ -139,6 +139,6 @@ checks. More detail is in [docs/FIRMWARE.md](docs/FIRMWARE.md).
 |---|---|
 | UI, library scan/sort/browse, tag parsing, playback control, Vorbis/WAV decode | Runs in the simulator under AddressSanitizer. Scripted tests pass. |
 | FatFs on exFAT and FAT32 through `vfs_fatfs.c` | Runs in the simulator against disk images |
-| Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA, TLV320DAC3100, ST7789, SD SPI, USB MSC and reset interface, deep sleep, battery, fuel gauge) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** The codec clock setup is unit-tested on the host. |
+| Pico LiPo 2 XL W drivers (PIO wheel, PIO I2S + DMA to the PCM5102A, ST7789, SD SPI, USB MSC and reset interface, deep sleep, battery) | Builds and links with Pico SDK 2.2.0 and arm-none-eabi-gcc 14.2. **Not yet run on hardware.** |
 | Bluetooth audio (`src/target/bt_a2dp.c`) | A2DP source with Settings → Bluetooth, and AVRCP for headset buttons, absolute volume and track info. The menu and AVRCP logic run in the simulator against fake headsets. The radio code builds, but **has not run on hardware.** See [FIRMWARE.md](docs/FIRMWARE.md#bluetooth-audio). |
 | Click-wheel protocol | Packet format from Rockbox. Edge, voltage and idle level need confirming with a logic analyser (HARDWARE.md §7.1). |

@@ -7,7 +7,8 @@ PCB:
 * a **Pimoroni Pico LiPo 2 XL W** (RP2350B, Bluetooth, USB-C, LiPo
   charging), the only microcontroller board;
 * a new **801860 LiPo** battery on the metal back, beside the boards;
-* a **TLV320DAC3100** DAC/headphone-amp breakout, a **microSD** breakout and
+* a **PCM5102A** I2S DAC board, a **TDA1308** headphone-amp board, a
+  **microSD** breakout and
   a new **2.0" ST7789V IPS** panel;
 * **FPC adapter boards** that break out the flex cables (display, click
   wheel, hold/headphone) to solderable pads;
@@ -29,11 +30,11 @@ parts list is in **[BOM.md](BOM.md)**.
 | Area | Choice | Why |
 |---|---|---|
 | Controller | **Pimoroni Pico LiPo 2 XL W** (PIM776): RP2350B, 16 MB flash, 8 MB PSRAM, RM2 radio (CYW43439), USB-C, MCP73831 charger, battery protection, 3V3 LDO (600 mA). 77 × 21 mm. | One board covers the MCU, USB, charging, battery protection and Bluetooth. The RP2350's PIO decodes the click wheel and generates I2S with no CPU load. It has two cores (UI and audio) and enough RAM for a framebuffer and an Ogg Vorbis decoder. |
-| Battery | **801860 LiPo**, 3.7 V, about 1000 mAh, protected. Charged at ≈500 mA (one resistor changed), monitored by a **MAX17048 fuel gauge** and the charger's STAT pin | 8.0 × 18 × 60 mm. It lies on the metal back shell beside the Pico board, not under it, so the boards get the full 14 mm height and keep their connectors (§8.1). A thin 405080 (≈2000 mAh) under the boards is the alternative for twice the battery life (§8.1, layout B). |
+| Battery | **801860 LiPo**, 3.7 V, about 1000 mAh, protected. Charged at ≈500 mA (one resistor changed), monitored by the board's battery-voltage sense (GP43) and the charger's STAT pin | 8.0 × 18 × 60 mm. It lies on the metal back shell beside the Pico board, not under it, so the boards get the full 14 mm height and keep their connectors (§8.1). A thin 405080 (≈2000 mAh) under the boards is the alternative for twice the battery life (§8.1, layout B). |
 | Storage | microSD (SDXC 64 GB) in SPI mode, FAT32 or **exFAT**, on a 3.3 V breakout | FatFs reads both. SPI at 25 MHz gives about 2.5 MB/s, roughly 60× the data rate of a 320 kbps Vorbis stream. |
 | Display | **2.0" 320×240 ST7789V IPS TFT**, bare panel on an FPC adapter | The original LCD is not used. The 2.0" 4:3 TFT is 40.6 × 30.5 mm active, and the 4G's 2.0" window is about 39.7 × 31.8 mm, so it is close to a drop-in. |
-| Audio | **TLV320DAC3100** (Adafruit 6309 breakout): I2S DAC with a headphone driver | One breakout replaces the earlier DAC + amp pair. Its PLL runs from the I2S bit clock, so no MCLK is needed. It is set up over I2C. Volume is digital, 32 steps of 1.5 dB. |
-| Power off | **RP2350 deep sleep** (POWMAN P1.7), woken by the click wheel | The board's own latch can only be toggled by its power button. Firmware "off" is deep sleep instead: 3V3 stays up for the wheel, and the display, card and DAC are switched off by one P-MOSFET. Touching the wheel wakes the player, as on the original. |
+| Audio | **PCM5102A** I2S DAC board → **TDA1308** headphone-amp board | The PCM5102A needs no setup: no I2C, and its PLL runs from the I2S bit clock, so no MCLK either. One GPIO soft-mutes it. Its line output goes through a resistor divider to the TDA1308, which drives the headphones. Volume is digital, 32 steps of 1.5 dB. |
+| Power off | **RP2350 deep sleep** (POWMAN P1.7), woken by the click wheel | The board's own latch can only be toggled by its power button. Firmware "off" is deep sleep instead: 3V3 stays up for the wheel, and the display, card, DAC and amp are switched off by one P-MOSFET. Touching the wheel wakes the player, as on the original. |
 | USB | The board's USB-C, in the dock opening | Charging, UF2 flashing, and "disk mode" (the SD card appears to a computer as USB mass storage). USB is full-speed only (about 1 MB/s), so use a card reader for the first 64 GB load. |
 | Flex cables | **FPC-to-DIP adapter boards** | The panel, click wheel and hold/jack flexes plug into ZIF sockets on small adapters with 2.54 mm pads. This avoids soldering to fine-pitch flex. |
 
@@ -43,8 +44,7 @@ parts list is in **[BOM.md](BOM.md)**.
 flowchart LR
   USB[USB-C on the board] --> CHG[MCP73831 charger<br/>+ protection<br/>on the board]
   BAT[(801860 LiPo<br/>3.7 V ~1000 mAh)] <--> CHG
-  BAT --> GAUGE[MAX17048<br/>fuel gauge]
-  GAUGE -- I2C1 --> MCU
+  BAT -- VBAT sense GP43 --> MCU
   CHG -- STAT --> MCU
   CHG -- VSYS --> LDO[AP7366 3V3 LDO<br/>on the board]
   LDO -- 3V3 always on --> MCU[RP2350B<br/>Pico LiPo 2 XL W]
@@ -52,11 +52,12 @@ flowchart LR
   LDO --> SW[P-MOSFET switch<br/>GP22]
   SW -- 3V3_SW --> LCD[2.0in ST7789V TFT<br/>FPC adapter]
   SW -- 3V3_SW --> SD[microSD breakout]
-  SW -- 3V3_SW --> DAC[TLV320DAC3100<br/>breakout]
+  SW -- 3V3_SW --> DAC[PCM5102A<br/>DAC board]
+  SW -- 3V3_SW --> AMP[TDA1308<br/>amp board]
   WHEEL -- CLK/DATA, CLK = wake --> MCU
   MCU -- SPI0 --> LCD
   MCU -- SPI1 --> SD
-  MCU -- I2S PIO + I2C0 --> DAC --> JACK[3.5 mm jack<br/>original flex]
+  MCU -- I2S PIO + XSMT --> DAC -- line out --> AMP --> JACK[3.5 mm jack<br/>original flex]
   MCU -- USB FS --> USB
   MCU <-- RM2 --> BT((Bluetooth<br/>headphones))
   HOLD[Hold switch<br/>original] --> MCU
@@ -87,8 +88,6 @@ straight to the board's pads (no header pins) to keep it flat.
 | 0 / 1 | UART0 TX / RX | Debug console, 115200 8N1. Leave as test wires. |
 | 2 | LCD SCK (SPI0) | TFT adapter: SCL/SCK. 62.5 MHz |
 | 3 | LCD MOSI (SPI0) | TFT adapter: SDA/MOSI |
-| 4 | I2C0 SDA | TLV320 breakout: SDA (also on the board's Qw/ST socket) |
-| 5 | I2C0 SCL | TLV320 breakout: SCL |
 | 6 | LCD D/C | TFT adapter: RS / DC |
 | 7 | LCD CS | TFT adapter: CS |
 | 8 | LCD RESET | TFT adapter: RESET |
@@ -101,16 +100,14 @@ straight to the board's pads (no header pins) to keep it flat.
 | 15 | SD MOSI (SPI1 TX) | microSD breakout: DI |
 | 16 | HOLD | Hold/jack adapter: hold switch to GND, internal pull-up (**⚠ verify** polarity) |
 | 17 | PIEZO | Interface board: NPN base (PWM0B, 4 kHz tick) |
-| 18 | I2S DIN | TLV320 breakout: DIN |
-| 19 | I2S BCLK | TLV320 breakout: BCK. BCLK and LRCK must be consecutive pins. |
-| 20 | I2S LRCK | TLV320 breakout: WSEL |
-| 21 | CODEC RESET | TLV320 breakout: RST (active low) |
+| 18 | I2S DIN | PCM5102A board: DIN |
+| 19 | I2S BCLK | PCM5102A board: BCK. BCLK and LRCK must be consecutive pins. |
+| 20 | I2S LRCK | PCM5102A board: LCK |
+| 21 | DAC XSMT | PCM5102A board: XSMT (high = play, low = soft mute) |
 | 22 | PERIPH_EN_N | Interface board: peripheral P-MOSFET gate (low = on) |
 | 26 | CHG_STAT | Interface board: charger STAT through a 12k / 20k divider (low = charging) |
-| 34 | I2C1 SDA | Fuel gauge: SDA |
-| 35 | I2C1 SCL | Fuel gauge: SCL |
 | 27 | spare | Suggested for the headphone jack's detect switch (not used yet) |
-| 28, 31–33, 36–39, 44–46 | spare | |
+| 4, 5, 28, 31–39, 44–46 | spare | |
 
 Used inside the board, not available: **GP23, 24, 25, 29** (RM2 radio),
 **GP30** (BOOT button), **GP43** (battery sense, VBAT ÷ 3), **GP47**
@@ -152,7 +149,7 @@ All of the power path is on the Pico LiPo 2 XL W:
 | Protection | XB6096I2S | Over-discharge, over-charge and over-current. Up to 800 mA load (more with the "+1A Mode" trace, which this build doesn't need). |
 | Master switch | POWER button → 74LVC1G74 toggle latch → battery FETs | On by default when the battery is connected. It is only reachable with the case open, so use it as a storage/shipping switch and leave it on. |
 | 3V3 | AP7366 LDO, 600 mA | Always on while the latch is on. |
-| Battery sense | VBAT → 1.5 MΩ / 750 kΩ → GP43 (ADC3), switched off with 3V3 | `VBAT_DIVIDER 3` in `board.h`. Used only if the fuel gauge is missing. |
+| Battery sense | VBAT → 1.5 MΩ / 750 kΩ → GP43 (ADC3), switched off with 3V3 | `VBAT_DIVIDER 3` in `board.h`. The battery level comes from this voltage. |
 | VBUS sense | VBUS → 5.1 k / 5.1 k → radio WL_GPIO2 | Read through the CYW43 driver while awake. |
 
 **Charger modification (R18).** R18 is the resistor on the MCP73831's
@@ -174,30 +171,14 @@ then on the interface board: STAT → 12 kΩ → GP26, GP26 → 20 kΩ → GND.
 Build with `CHG_STAT_WIRED=0` (in `board.h`) to skip the wire; the
 firmware then guesses from the battery voltage.
 
-**Fuel gauge (MAX17048).** A MAX17048 breakout (e.g. Adafruit 5580)
-measures the cell and reports state of charge with Maxim's ModelGauge
-algorithm, without a sense resistor or calibration. The firmware shows it
-as the battery icon and as "Battery 87% 3.92 V" in About.
-
-* Power the chip from the cell: the breakout's battery **+** and **−**
-  pads go to the battery leads at the Pico board's battery pads. Its JST
-  sockets can stay, except in layout B (§8.1).
-* Its I2C pull-up supply (VIN) goes to **3V3** (always on), SDA → GP34,
-  SCL → GP35. It has its own bus (I2C1, owned by core 0) because the DAC's
-  I2C0 pull-ups lose power during sleep, and the MAX17048 stops tracking
-  if SDA and SCL are both held low.
-* If the breakout has a power LED, cut its jumper.
-* **⚠ verify** the pad names on your breakout against its pinout.
-* Optional: without it, the battery icon falls back to the GP43 voltage.
-
 **Sleep ("off").** Holding ▶❙❙ for 2 s saves the resume point and calls
 `hal_power_off()`. It:
 
-1. stops the audio core and powers the TLV320's headphone drivers down;
+1. stops the audio core and soft-mutes the DAC (XSMT low);
 2. shuts down the radio (WL_ON low);
 3. makes every pin that goes to the switched peripherals high-impedance,
-   then turns **PERIPH_EN_N** high: the display logic, microSD card and DAC
-   lose power;
+   then turns **PERIPH_EN_N** high: the display logic, microSD card, DAC
+   and headphone amp lose power;
 4. puts the RP2350 into POWMAN state **P1.7** (only the always-on domain
    powered), with a wake-up on the falling edge of **WHEEL CLK**.
 
@@ -222,7 +203,7 @@ holds the few discrete parts. All parts are in the BOM.
                   │                              └── 1 µF ── GND   (at wheel VCC)
                   │
                   │   Q1 DMG2305UX (P-MOSFET)
-                  └── S ─┬─ D ──┬──► 3V3_SW: TFT VCC/IOVCC, microSD VCC, TLV320 VIN
+                  └── S ─┬─ D ──┬──► 3V3_SW: TFT, microSD, PCM5102A VIN, TDA1308 VCC
                          │      └── 10 µF ── GND
             100k G-S ────┤
         GP22 ── 100 Ω ── G         (GP22 low = on; pull-up keeps it off while asleep)
@@ -251,28 +232,66 @@ charger STAT (red LED pad) ── 12k ──┬── GP26
 ### 5.4 Audio
 
 ```
-RP2350 ─ I2S (GP18-20) ─► TLV320DAC3100 ─ HPL/HPR ─► 3.5 mm jack (original flex)
-       ─ I2C0 (GP4/5)  ─►   addr 0x18
-       ─ GP21          ─►   RST
+RP2350 ─ I2S (GP18-20) ─► PCM5102A board ─ LOUT/ROUT ─► divider ─► TDA1308 board ─► 3.5 mm jack
+       ─ GP21 ─────────►   XSMT (mute)                  (line level)                 (original flex)
 ```
 
-* The codec's PLL runs from BCLK (32 × fs, 16-bit I2S); MCLK is not
-  connected. The firmware computes PLL and divider settings for each
-  sample rate (`codec_tlv320_clk.h`). The PLL needs BCLK ≥ 512 kHz, so
-  8–12 kHz files are sent at 2× with each frame repeated.
-* The headphone path: DAC → mixer → analog volume (0 dB) → HPL/HPR
-  drivers, common mode 1.65 V, muted while not playing. The drivers are
-  powered down before sleep.
-* Wire the breakout's **HPL** and **HPR** pads to the jack's tip and ring,
-  and its **GND** to the sleeve (**⚠ verify** with a plug inserted, §7.2).
-  The breakout's own 3.5 mm jack, speaker amp, MIC/BIAS and MCK are unused.
-* Power the breakout's VIN from **3V3_SW**. The speaker amp would need
-  5 V, but it isn't used.
-* Output level: `CODEC_DAC_HALF_DB` and `CODEC_HP_GAIN_DB` in
-  `codec_tlv320.c` (both 0 dB by default). Lower the DAC gain if full
-  volume is too loud on sensitive in-ear headphones.
-* While a Bluetooth headset is connected, the codec is muted and audio
-  goes over the radio instead.
+**DAC: PCM5102A board** (the common purple module, often sold as
+GY-PCM5102).
+
+* It has no control bus. It finds the sample rate by itself, and its PLL
+  runs from BCLK (32 × fs, 16-bit I2S), so MCLK is not used. Tie its
+  **SCK** pin to **GND** to select the PLL (many boards have a solder
+  bridge for this). **⚠ verify** on your board.
+* Set its configuration pads:
+  * **FLT** low (normal filter);
+  * **DEMP** low (de-emphasis off);
+  * **FMT** low (I2S);
+  * **XSMT** open on both sides. A wire from **GP21** drives it: high
+    plays, low soft-mutes. The firmware mutes it while paused or stopped,
+    while audio goes to Bluetooth, around sample-rate changes, and before
+    sleep.
+* Wire **BCK** to GP19, **DIN** to GP18 and **LCK** to GP20.
+* Power **VIN** from **3V3_SW**. The board's own regulators then give
+  the chip a little under 3.3 V, within its 3.0–3.6 V range.
+  **⚠ verify** that the board works from 3.3 V on its VIN; some boards
+  have a 3.3 V pad that bypasses the regulators.
+* The PLL wants a reasonably fast bit clock, so the firmware sends 8–24
+  kHz files at 2–4× the rate with each frame repeated (BCLK stays at
+  1 MHz or more, `DAC_MIN_FS` in `audio_i2s.c`).
+* Its 3.5 mm jack isn't used. Take the line output from its **LOUT**,
+  **ROUT** and **AGND** pads.
+
+**Headphone amp: TDA1308 board.**
+
+* Power its **VCC** from **3V3_SW**, so it switches off with the DAC
+  during sleep.
+* **Level:** the PCM5102A's full-scale output is 2.1 V rms. A TDA1308
+  running from 3.3 V clips at roughly 0.9–1 V rms, so the signal needs
+  bringing down before the amp. Put a divider in each channel, between
+  the DAC's output and the amp's input: **4.7 kΩ in series, 2.2 kΩ to
+  ground** (about −10 dB). **⚠ verify** by ear at full volume, or with a
+  scope, and change the 2.2 kΩ if needed. Use a smaller value if it still
+  distorts, and a larger one if it's too quiet. If your board has a gain
+  or volume trimmer, use that instead.
+* The TDA1308 runs from a single supply, so its outputs sit at half the
+  supply voltage. **The outputs must have coupling capacitors** (about
+  100–220 µF) before the headphones. Most boards have them. **⚠ verify**
+  on yours, and add them if not, or the headphones get a DC current.
+* Wire its **left** and **right outputs** (after the capacitors) to the
+  jack's tip and ring, and its **GND** to the sleeve (**⚠ verify** with a
+  plug inserted, §7.2).
+* Connect the two boards' grounds directly to each other and to the
+  Pico's GND. Keep the line-level wires short and away from the SD and
+  backlight wires.
+
+**Volume** is digital, in the firmware: 32 steps of 1.5 dB. While a
+Bluetooth headset is connected, the DAC is muted and audio goes over the
+radio instead.
+
+**Pops:** the DAC unmutes and mutes with a soft ramp. The amp may give
+one small thump when the peripheral rail switches on at wake, as its
+output capacitors charge.
 
 ### 5.5 Click wheel interface
 
@@ -352,8 +371,9 @@ with §7.2:
 
 * Hold switch: one side to GND, the other to GP16 (internal pull-up). Set
   `HOLD_ACTIVE_LOW` to match.
-* Jack: tip (L) → TLV320 HPL, ring (R) → HPR, sleeve → GND at the
-  TLV320 breakout. A detect contact, if present, can go to spare GP27.
+* Jack: tip (L) → TDA1308 left output, ring (R) → right output, sleeve
+  → GND at the TDA1308 board. A detect contact, if present, can go to
+  spare GP27.
 
 ## 6. Bill of materials
 
@@ -424,9 +444,9 @@ Pico board instead of under it, so nothing is stacked:
 | Battery: Kapton 0.1 + foam tape 0.5 + 801860 8.0 mm | ≈8.6 mm (pouch cells swell with age; 5 mm spare) |
 | Boards: Kapton 0.1 + foam tape 0.5 + Pico LiPo 2 XL W 9.9 mm | ≈10.5 mm (the tallest board) |
 
-Every board fits as supplied, so no connectors need removing. Removing the
-TLV320's unused 3.5 mm jack and speaker JST socket is still worthwhile:
-it makes the board lighter and easier to fix flat.
+Every board fits as supplied, so no connectors need removing, but fit no
+header pins. Removing the PCM5102A board's unused 3.5 mm jack is still
+worthwhile: it makes the board lower and easier to fix flat.
 
 **Width is the limit in this layout.** Across the case, the Pico board
 (21 mm) and the battery (18 mm) take about 39 mm. The A1059 is about 61 mm
@@ -449,8 +469,8 @@ boards then have only about 9.2 mm:
 | **Left for the boards, including their tape** | **≈9.2 mm** |
 
 In layout B the boards don't fit as supplied. The Pico LiPo 2 XL W is
-9.9 mm tall including its connectors, and the TLV320 breakout is 7.1 mm
-tall including its 3.5 mm jack. Remove the connectors this build doesn't
+9.9 mm tall including its connectors, and the PCM5102A board's 3.5 mm
+jack is about 5–6 mm tall. Remove the connectors this build doesn't
 need:
 
 * **Pico LiPo 2 XL W:** remove the **JST-PH battery socket** (hot air,
@@ -460,10 +480,9 @@ need:
   tallest remaining part is the USB-C socket. **⚠ verify** the height
   after removal with calipers; it must be no more than about 8.5 mm to
   leave room for the foam tape.
-* **TLV320 breakout:** remove the **3.5 mm jack** and the **speaker JST
-  socket**. Neither is used, because the headphones connect through the
-  HPL/HPR pads.
-* **Fuel gauge:** remove its JST sockets.
+* **PCM5102A board:** remove its **3.5 mm jack**. It isn't used, because
+  the line output is taken from the LOUT/ROUT pads.
+* **TDA1308 board:** remove any jack or tall connector on it too.
 * **microSD breakout, FPC adapters, interface board:** low already (about
   3–4 mm with the socket). Keep wires flat and don't fit header pins
   anywhere.
@@ -490,10 +509,12 @@ pin headers.
      dock opening. Its battery socket then faces the top.
    * the **801860 LiPo** along one side of it, at the bottom end. Route
      its lead up along the board to the battery socket or pads.
-   * the **TLV320 breakout** (33.7 × 25.4 mm) at the top, close to the
-     headphone jack, in the space beyond the end of the battery.
-   * the **microSD breakout**, the **fuel gauge** and the **interface
-     board** along the other side of the Pico board;
+   * the **PCM5102A** and **TDA1308** boards at the top, close to the
+     headphone jack, in the space beyond the end of the battery. Keep the
+     wires between them, and to the jack, short. **⚠ verify** both boards'
+     sizes: they vary between sellers.
+   * the **microSD breakout** and the **interface board** along the other
+     side of the Pico board;
    * the three **FPC adapter boards** next to where each flex arrives:
      the wheel's and the display's from the front shell, the hold/jack
      flex at the top.
@@ -531,7 +552,7 @@ from USB-C and the battery.
 | 2. **Display** | White boot screen, then the splash, then "No card" or the menu. If the image is mirrored or rotated, adjust `LCD_MADCTL`. |
 | 3. **SD** | Insert a card formatted exFAT or FAT32 with music. "Updating Library" runs, then the menu appears. |
 | 4. **Wheel** | Build with `-DWHEEL_DEBUG=1` and check the packet words on the UART. Fix the edge or scroll direction with `WHEEL_SAMPLE_FALLING` or `WHEEL_INVERT`. |
-| 5. **Audio** | Play a song. "codec: no TLV320DAC3100" on the UART means I2C wiring or RST. Left and right swapped means the BCLK/LRCK order is wrong. |
+| 5. **Audio** | Play a song. Silence: check that GP21 (XSMT) goes high while playing, that SCK is tied to GND, and the BCK/DIN/LCK wiring. Left and right swapped means the BCLK/LRCK order is wrong. Distortion at high volume: adjust the divider (§5.4). Also try an 8 kHz file (`DAC_MIN_FS`). |
 | 6. **USB disk mode** | Plug into a computer. "Disk Mode" appears and the card mounts. |
 | 7. **Bluetooth** | Settings → Bluetooth → Search, then connect a headset. |
 | 8. **Sleep** | Hold ▶❙❙ for 2 s. The screen goes off. Touch the wheel: the player boots and resumes. Measure the sleep current with the battery in series with a meter. |
@@ -540,19 +561,20 @@ from USB-C and the battery.
 
 | State | Estimate |
 |---|---|
-| Playing, screen off (RP2350 both cores ≈30 mA, SD ≈10 mA avg, TLV320 + headphones ≈10–15 mA, LDO and board ≈1 mA) | ≈55–65 mA |
-| Playing, backlight 60 % | ≈100–120 mA |
+| Playing, screen off (RP2350 both cores ≈30 mA, SD ≈10 mA avg, PCM5102A board ≈15–20 mA, TDA1308 + headphones ≈5–10 mA, LDO and board ≈1 mA) | ≈65–75 mA |
+| Playing, backlight 60 % | ≈110–130 mA |
 | Bluetooth streaming, screen off | add ≈20–40 mA for the radio |
-| Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, fuel gauge ≈3–25 µA, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
+| Sleep (RP2350 P1.7, LDO, flash and PSRAM standby, wheel idle; power LED cut) | ≈0.1–0.3 mA + wheel idle current |
 
 | Use | 801860, ≈1000 mAh (layout A) | 405080, ≈2000 mAh (layout B) |
 |---|---|---|
-| Playing, screen off | ≈15 h | ≈30 h |
-| Playing, backlight 60 % | ≈8 h | ≈16 h |
-| Bluetooth streaming, screen off | ≈10 h | ≈20 h |
+| Playing, screen off | ≈13 h | ≈26 h |
+| Playing, backlight 60 % | ≈7 h | ≈15 h |
+| Bluetooth streaming, screen off | ≈9 h | ≈18 h |
 | Sleep | ≈2–4 months | months |
 
-These assume about 90 % of the rated capacity is usable. Standby depends
+These assume about 90 % of the rated capacity is usable. The DAC and amp
+stay powered (muted) while streaming to Bluetooth. Standby depends
 mostly on the click wheel's idle current, which is still to be measured.
 
 ## 11. Open risks
@@ -561,7 +583,8 @@ mostly on the click wheel's idle current, which is still to be measured.
 |---|---|
 | Wheel protocol details (edge, voltage, whether the host must poll, CLK idle level) differ from the Rockbox-derived description | Capture first (§7.1). The PIO program, decoder and wake edge are small and easy to adapt. |
 | The wheel (8-pin) or hold/jack (12-pin) flex is too thick or too thin for the adapter's ZIF socket (most take 0.3 mm), or its contacts are on the wrong side | Buy adapters with the matching top- or bottom-contact socket. Or transplant the matching connector from the old logic board onto a 0.5 mm adapter. |
-| TLV320 register setup (written from the datasheet and Adafruit's drivers) needs adjusting | All of it is in `codec_tlv320.c`. Read registers back over I2C while debugging. |
+| The PCM5102A doesn't lock at low sample rates, or pops on rate changes | Raise `DAC_MIN_FS`, or lengthen the mute delays in `audio_set_rate()` (`audio_i2s.c`). |
+| The PCM5102A's 2.1 V rms output overdrives the TDA1308 at 3.3 V | Divider between the boards (§5.4); adjust it by ear. |
 | TFT doesn't sit flush behind the window | Laser-cut or 3D-printed spacer. Choose a panel with a thin FPC exit. |
 | Layout A: the battery and boards are too wide for the case | Measure first (§8.1). Move boards to the space beyond the end of the battery, or use layout B. |
 | Layout B: the stack is too tall for the 14 mm inside the case | Remove the unused connectors (§8.1). If it is still too tall, use a 305080 battery. |
