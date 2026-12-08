@@ -52,6 +52,20 @@ firmware/
 
 ## Building
 
+Prerequisites (Debian/Ubuntu package names):
+
+```sh
+sudo apt install cmake build-essential git curl unzip \
+    gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+```
+
+`gcc-arm-none-eabi` is the cross-compiler for the RP2350 (Cortex-M33).
+`build-essential` is the host compiler: the Pico SDK uses it to build
+`picotool` if it is not already installed. `git`, `curl` and `unzip` are
+used by `fetch_deps.sh`. If the first `cmake -B build` ran before the
+toolchain was installed, delete `build/` and configure again: CMake caches
+the failed compiler lookup.
+
 ```sh
 cd firmware
 ./scripts/fetch_deps.sh

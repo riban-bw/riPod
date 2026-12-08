@@ -45,6 +45,11 @@ large), for example an owner's name and contact details.
 
 ## Quick start
 
+Needs the Pico SDK 2.2.0+, the Arm cross-compiler and a host compiler.
+On Debian/Ubuntu:
+`sudo apt install cmake build-essential git curl unzip gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib`.
+See [docs/FIRMWARE.md](docs/FIRMWARE.md#building) for details.
+
 ```sh
 cd firmware
 ./scripts/fetch_deps.sh                 # Tremor, minimp3, dr_flac, FatFs

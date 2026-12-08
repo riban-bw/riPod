@@ -15,6 +15,13 @@ pico_sdk_init()
 if (PICO_SDK_VERSION_STRING VERSION_LESS "2.2.0")
     message(FATAL_ERROR "Pico SDK 2.2.0 or later is required (found ${PICO_SDK_VERSION_STRING})")
 endif ()
+# These targets only exist when the SDK's lib/ submodules are populated.
+foreach (lib tinyusb_device pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic)
+    if (NOT TARGET ${lib})
+        message(FATAL_ERROR "Pico SDK at ${PICO_SDK_PATH} lacks ${lib}: "
+            "run 'git submodule update --init' there (a release tarball has no submodules)")
+    endif ()
+endforeach ()
 
 set(TREMOR ${CMAKE_CURRENT_LIST_DIR}/third_party/tremor)
 set(FATFS  ${CMAKE_CURRENT_LIST_DIR}/third_party/fatfs/source)
@@ -71,7 +78,7 @@ set_source_files_properties(${TREMOR_SRC} ${FATFS_SRC} src/core/codec_impl.c
 target_link_libraries(ripod
     pico_stdlib pico_multicore pico_flash
     hardware_spi hardware_dma hardware_pio hardware_pwm hardware_adc
-    hardware_clocks hardware_powman hardware_xip_cache boot_uf2_headers
+    hardware_clocks hardware_powman hardware_xip_cache hardware_flash boot_uf2_headers
     tinyusb_device
     pico_cyw43_arch_lwip_threadsafe_background  # Bluetooth + Wi-Fi (lwIP), background context
     pico_lwip_mdns
