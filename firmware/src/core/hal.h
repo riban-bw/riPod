@@ -154,5 +154,7 @@ void usb_disk_enable(bool on);          /* expose the card (FatFs unmounted!) */
 bool usb_disk_ejected(void);            /* host issued eject                  */
 bool usb_disk_written(void);            /* host wrote since last enable       */
 void usb_task(void);
-enum { USB_REBOOT_NONE, USB_REBOOT_BOOTLOADER, USB_REBOOT_FIRMWARE };
+enum { USB_REBOOT_NONE, USB_REBOOT_BOOTLOADER, USB_REBOOT_FIRMWARE,
+       USB_REBOOT_NEW_FIRMWARE };       /* a checked image was copied to the
+                                           RIPOD-FW drive: fwflash_boot()    */
 int  usb_reboot_request(void);          /* from picotool, then cleared        */

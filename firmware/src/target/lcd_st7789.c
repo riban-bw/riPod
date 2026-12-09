@@ -1,6 +1,7 @@
 /* ST7789V 320x240 IPS TFT over SPI0 with DMA. The bare panel's FPC goes
  * into an FPC-to-DIP adapter board (docs/HARDWARE.md section 5.6). */
 #include "config.h"
+#include "diag.h"
 #include "board.h"
 #include "gfx.h"
 #include "hal.h"
@@ -75,6 +76,7 @@ void lcd_update(int y0, int y1)
     if (y0 < 0) y0 = 0;
     if (y1 > LCD_H) y1 = LCD_H;
     if (y1 <= y0) return;
+    diag_beat();
     uint8_t ca[4] = { 0, 0, (LCD_W - 1) >> 8, (LCD_W - 1) & 0xFF };
     uint8_t ra[4] = { (uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)((y1 - 1) >> 8), (uint8_t)(y1 - 1) };
     cmd(0x2A, ca, 4);

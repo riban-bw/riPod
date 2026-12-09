@@ -194,9 +194,13 @@ static void __attribute__((noreturn)) sleep_until_wheel(void)
 /* Restart into the bootrom's USB bootloader (the RP2350 drive and
  * PICOBOOT), or into the firmware. The reset puts every pin back to its
  * default, which turns the peripheral rail and the backlight off. */
-/* Stops the audio core and the radio before any restart. */
+/* Stops the audio core and the radio before any restart. Core 1 watches
+ * core 0 (diag.c) and is stopped here, so the hardware watchdog takes
+ * over: if anything from here on hangs, the board restarts anyway (into
+ * the firmware), and the log shows a watchdog restart after "reboot". */
 void hal_reboot_prepare(void)
 {
+    watchdog_enable(5000, true);
     hal_audio_amp(false);
     multicore_reset_core1();
     audio_shutdown();

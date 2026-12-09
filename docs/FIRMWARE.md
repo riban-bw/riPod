@@ -39,8 +39,11 @@ firmware/
 │   ├── sd_spi.c              SD card SPI driver + FatFs diskio
 │   ├── vfs_fatfs.c           vfs.h on FatFs
 │   ├── ffsystem.c            FatFs mutexes shared by both cores
-│   ├── usb_msc.c             USB mass storage "disk mode" (TinyUSB)
+│   ├── usb_msc.c             USB mass storage: LUN 0 the card ("disk mode"),
+│   │                         LUN 1 the RIPOD-FW drive (TinyUSB)
+│   ├── usb_fwdisk.c          RIPOD-FW: copy ripod.uf2 to it to update
 │   ├── usb_reset.c           picotool's reset interface (reboot to bootloader)
+│   ├── diag.c                LOG.TXT (log kept across restarts), core 0 watchdog
 │   ├── bt_a2dp.c             Bluetooth A2DP source + AVRCP (BTstack)
 │   ├── wifi.c, net/          Wi-Fi scan/join, lwIP TCP server + client, SSDP, mDNS
 │   ├── fwflash.c             spare firmware partition, TBYB confirm, XIP windows
@@ -113,7 +116,11 @@ restarts into the new firmware (the drive disappears). Settings, the
 library and the resume point are kept: they live on the card, and
 Bluetooth pairings in the last flash sectors, which the UF2 doesn't cover.
 
-Three ways in, with the case closed:
+While the player is running, the RIPOD-FW drive (below) is simpler: no
+bootloader needed. The bootloader is still the way back when the
+firmware doesn't run.
+
+Three ways into the bootloader, with the case closed:
 
 1. **Settings → Update Firmware.** Shows "Connect to a computer" and
    waits up to 2 minutes (MENU cancels). When a computer enumerates the
@@ -153,6 +160,33 @@ Notes:
   this way: open the case and use BOOT + POWER.
 * The combo needs the wheel to keep sending packets while the buttons are
   held. **⚠ verify** on hardware (`WHEEL_DEBUG`).
+* Every image is built "try before you buy" (TBYB), and the bootrom only
+  starts an image that hasn't confirmed itself yet with a flash-update
+  boot. Copying to the RP2350 drive and `picotool load -x` do that; a
+  plain `picotool reboot` (or `reboot -g`) after `picotool load` doesn't,
+  and the board drops back into the bootloader.
+
+### The RIPOD-FW drive
+
+Next to the card, the player always shows a second USB drive, 16 MB,
+called **RIPOD-FW** (LUN 1 of the same mass-storage interface, so a
+computer sees two disks). Copy `ripod.uf2` to it: the player writes the
+image into the spare partition, reads it back, checks it is riPod
+firmware, and restarts into it on trial, as a Wi-Fi update does. If the
+new firmware doesn't start properly, the bootrom goes back to the old
+one. It needs the partition table (`pt.uf2`, first-time setup below);
+without it, or for a UF2 that isn't riPod firmware, the copy fails with
+an I/O error and `INFO_UF2.TXT` says why.
+
+`usb_fwdisk.c` makes the drive up as it is read: a FAT16 volume with
+`INFO_UF2.TXT` (version and status) and `LOG.TXT` (see Diagnostics).
+Writes are looked at a sector at a time; only UF2 blocks for the RP2350
+(Arm, secure) are used, the rest (the computer's FAT and directory
+updates) are ignored, like the bootloader's own drive. Blocks may arrive
+in any order; a pause of more than 3 s starts over. The player restarts
+once the image is complete and the computer has stopped writing for a
+second, so it may warn that the drive went away. A 1.5 MB UF2 takes
+about 18 s at full speed.
 
 ### Over Wi-Fi
 
@@ -578,6 +612,29 @@ input, WAV-file audio output and PPM screenshots. `run_tests.sh` checks:
 `fat32`) image with the firmware's own FatFs build. It is handy for
 preparing a card with `dd`.
 
+## Diagnostics
+
+Without a serial adapter, the log is on the RIPOD-FW drive as
+`LOG.TXT`. `diag.c` copies everything printed (both cores) into an 8 KB
+ring in RAM that startup doesn't clear, so it survives a restart, though
+not a power cut or the bootloader. Each start adds a `--- start N ---`
+line, noting a watchdog restart. The computer caches the file: eject
+and reconnect to see newer lines.
+
+Core 0 counts beats from its main loop and from its long waits (card,
+flash, display, network). If none come for 20 s, core 1 rings a
+doorbell interrupt on core 0, which logs the address it interrupted and
+restarts the board; a HardFault on either core is logged and restarted
+the same way. A stuck player therefore comes back on its own, with the
+RIPOD-FW drive, instead of needing BOOT. Restarts arm the hardware
+watchdog (5 s) as well, because they stop core 1 first. Look up the
+addresses with the matching build:
+
+```
+*** core 0 stuck for 20 s: pc 10017b64 lr 10017b5d
+$ arm-none-eabi-addr2line -fpe build/ripod.elf 10017b64 10017b5d
+```
+
 ## Runtime architecture
 
 ```
@@ -590,7 +647,7 @@ app_tick() every 0.5 ms                       player_task() loop, WFE-paced
   ui_tick() → render → lcd_update()             DMA IRQ → PIO0 I2S
   bt (BTstack, CYW43 background IRQ)            audio_task() → DAC XSMT
   ◄──── player_get_info() (seqlock snapshot) ── info: track, pos, state
-  usb_task() (disk mode)
+  usb_task() (disk mode, RIPOD-FW)              diag_watch() (core 0 alive?)
 Both cores use FatFs. Volume access is serialised by FF_FS_REENTRANT mutexes,
 and each core has its own file handles (lib_handle_t).
 ```
@@ -639,9 +696,9 @@ mode) walks the card. It indexes `.mp3`, `.flac`, `.ogg`, `.oga` and
 
 ## Memory budget (RP2350B, 520 KB SRAM)
 
-The linked firmware uses about 335 KB of static RAM (framebuffer, audio
+The linked firmware uses about 345 KB of static RAM (framebuffer, audio
 ring, both stacks, BTstack, CYW43 and lwIP buffers), which leaves about
-189 KB of heap for the decoder, streaming and the library scan. The 8 MB
+180 KB of heap for the decoder, streaming and the library scan. The 8 MB
 PSRAM is not used yet; it is the obvious place for bigger stream buffers.
 
 | Item | Size |
@@ -657,6 +714,8 @@ PSRAM is not used yet; it is the obvious place for bigger stream buffers.
 | lwIP: receive pool, heap, connections | ≈30 KB |
 | Wi-Fi Sync buffers (heap, only while it runs) | ≈26 KB |
 | Firmware install (heap, only while it runs) | 4 KB sector + 0.5 KB block |
+| RIPOD-FW drive (static) | 4 KB sector + 2.2 KB block maps + 1 KB info |
+| Log ring, `LOG.TXT` (static, not cleared at startup) | 8 KB |
 | FatFs, label cache, misc | ≈20 KB |
 
 ## UI behaviour (click wheel)

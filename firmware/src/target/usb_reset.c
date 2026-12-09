@@ -15,6 +15,7 @@
 #include "tusb.h"
 #include "device/usbd_pvt.h"
 #include "hal.h"
+#include "usb_fwdisk.h"
 #include "usb_reset.h"
 
 #define RESET_REQUEST_BOOTSEL 0x01
@@ -28,6 +29,7 @@ int usb_reboot_request(void)
 {
     int r = request;
     request = USB_REBOOT_NONE;
+    if (r == USB_REBOOT_NONE && fwdisk_take_ready()) r = USB_REBOOT_NEW_FIRMWARE;
     return r;
 }
 

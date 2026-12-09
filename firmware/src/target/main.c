@@ -6,6 +6,7 @@
 #include "audio_sink.h"
 #include "board.h"
 #include "config.h"
+#include "diag.h"
 #include "hal.h"
 #include "input.h"
 #include "player.h"
@@ -15,6 +16,7 @@
 #include "sd.h"
 #include "target.h"
 #include "tusb.h"
+#include "usb_fwdisk.h"
 
 /* Tremor allocates codebook scratch with alloca() while opening a file, so
  * the decoder core needs a generous stack. */
@@ -34,6 +36,7 @@ static void core1_main(void)
     for (;;) {
         player_task();
         audio_task();             /* headphone mute/unmute (DAC XSMT) */
+        diag_watch();             /* is core 0 still going?           */
         /* Wake on the audio DMA IRQ or a new command; at most 1 ms. */
         best_effort_wfe_or_timeout(make_timeout_time_ms(1));
     }
@@ -72,6 +75,8 @@ static void __attribute__((noreturn)) core0_main(void)
     board_init();
     fwflash_init();               /* XIP windows: before BTstack reads flash */
     stdio_uart_init_full(uart0, 115200, PIN_UART_TX, PIN_UART_RX);
+    diag_init();                  /* the log (LOG.TXT), core 0's watchdog */
+    fwdisk_init();
     printf("\n" FW_NAME " boot\n");
 
     clickwheel_init();
@@ -90,6 +95,7 @@ static void __attribute__((noreturn)) core0_main(void)
     app_init();
     if (update) app_firmware_update();
     for (;;) {
+        diag_beat();
         app_tick();
         __sev();                  /* nudge core 1 if a command was posted */
         sleep_us(500);

@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "config.h"
+#include "diag.h"
 #include "hal.h"
 #include "lwip/apps/mdns.h"
 #include "lwip/dns.h"
@@ -416,7 +417,7 @@ static bool resolve(const char *host, ip_addr_t *ip)
     if (e == ERR_OK) w->state = 1;
     else if (e != ERR_INPROGRESS) w->state = -1;
     absolute_time_t until = make_timeout_time_ms(5000);
-    while (!w->state && !time_reached(until)) sleep_ms(2);
+    while (!w->state && !time_reached(until)) { diag_beat(); sleep_ms(2); }
     if (!w->state) return false;                /* late: w stays allocated */
     bool ok = w->state == 1;
     if (ok) *ip = w->ip;
@@ -444,7 +445,7 @@ net_conn *net_connect(const char *host, uint16_t port, int rx_buffer)
     cyw43_arch_lwip_end();
     if (!c->pcb) { free(c->ring); free(c); return NULL; }
     absolute_time_t until = make_timeout_time_ms(5000);
-    while (!c->connected && !c->failed && !time_reached(until)) sleep_ms(1);
+    while (!c->connected && !c->failed && !time_reached(until)) { diag_beat(); sleep_ms(1); }
     if (!c->connected) { net_close(c); return NULL; }
     cyw43_arch_lwip_begin();                 /* the lock both cores share */
     if (net_open++ == 0) radio_fast(true);   /* wifi_task() puts it back */
@@ -467,7 +468,7 @@ bool net_write(net_conn *c, const void *data, int len)
             len -= k;
         }
         cyw43_arch_lwip_end();
-        if (len > 0) sleep_ms(1);
+        if (len > 0) { diag_beat(); sleep_ms(1); }
     }
     return true;
 }
@@ -490,6 +491,7 @@ int net_read(net_conn *c, void *buf, int len, uint32_t timeout_ms)
         cyw43_arch_lwip_end();
         if (done) return bad ? -1 : 0;
         if (time_reached(until)) return -1;
+        diag_beat();
         sleep_ms(1);
     }
 }
@@ -560,6 +562,7 @@ void net_ssdp(const char *msg, uint32_t ms,
         absolute_time_t until = make_timeout_time_ms(round ? ms : 300);
         while (!time_reached(until)) {
             while (taken < q->n) { found(q->msg[taken], q->len[taken], arg); taken++; }
+            diag_beat();
             sleep_ms(10);
         }
     }

@@ -608,11 +608,42 @@ static void wifi_poll(uint32_t now)
     }
 }
 
-static void disk_mode_poll(void)
+/* A new firmware copied to the RIPOD-FW drive, written and checked by
+ * the target: restart into it on trial, as a Wi-Fi update does. */
+static void app_new_firmware(void)
+{
+    char v[24] = "";
+    fwu_spare_version(v, sizeof v);
+    fw_wait = false;
+    fwu_ask = FWU_ASK_NONE;
+    backlight(true);
+    if (mounted && !disk_mode) {         /* else the card is the computer's */
+        fwu_quiet();
+        fwu_restart("update", v);       /* the target stops here */
+        return;
+    }
+    ui_message3("Firmware Update", "Restarting", v, NULL);
+    hal_delay_ms(800);
+    fwflash_boot();
+    ui_invalidate();                    /* simulator */
+}
+
+/* USB, wherever the UI loop is: picotool's restarts and new firmware on
+ * the RIPOD-FW drive come first, whatever is on screen. True if one was
+ * handled (on the target it doesn't return). */
+static bool usb_poll(void)
 {
     usb_task();
-    int rq = usb_reboot_request();                  /* picotool */
-    if (rq != USB_REBOOT_NONE) { app_reboot(rq == USB_REBOOT_BOOTLOADER); return; }
+    int rq = usb_reboot_request();
+    if (rq == USB_REBOOT_NONE) return false;
+    if (rq == USB_REBOOT_NEW_FIRMWARE) app_new_firmware();
+    else app_reboot(rq == USB_REBOOT_BOOTLOADER);
+    return true;
+}
+
+static void disk_mode_poll(void)
+{
+    if (usb_poll()) return;
     if (fw_wait) return;                            /* not disk mode */
     bool host = usb_host_connected();
     if (!host) eject_latch = false;
@@ -645,9 +676,9 @@ void app_tick(void)
 {
     uint32_t now = hal_millis();
     if (wifi_available()) wifi_task();
-    if (fwu_ask) { usb_task(); fwu_poll(now); return; }
+    if (fwu_ask) { if (!usb_poll()) fwu_poll(now); return; }
     if (wifi_mode) {                    /* no Disk Mode meanwhile */
-        usb_task();
+        if (usb_poll()) return;
         wifi_poll(now);
         return;
     }

@@ -4,6 +4,7 @@
 #include "sd.h"
 #include <string.h>
 #include "board.h"
+#include "diag.h"
 #include "ff.h"
 #include "diskio.h"
 #include "hardware/gpio.h"
@@ -152,6 +153,7 @@ bool sd_init(void)
 
 bool sd_read(uint32_t lba, uint8_t *buf, uint32_t n)
 {
+    diag_beat();
     if (!ready) return false;
     uint32_t addr = block_addr ? lba : lba * 512;
     bool ok;
@@ -168,6 +170,7 @@ bool sd_read(uint32_t lba, uint8_t *buf, uint32_t n)
 
 bool sd_write(uint32_t lba, const uint8_t *buf, uint32_t n)
 {
+    diag_beat();
     if (!ready) return false;
     uint32_t addr = block_addr ? lba : lba * 512;
     bool ok;

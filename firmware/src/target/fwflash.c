@@ -34,6 +34,7 @@
 #include "boot/picobin.h"
 #include "boot/picoboot_constants.h"
 #include "boot/uf2.h"
+#include "diag.h"
 #include "hal.h"
 #include "hardware/flash.h"
 #include "hardware/structs/qmi.h"
@@ -124,6 +125,7 @@ static void do_sector(void *arg)
 static bool flash_sector(uint32_t at, const uint8_t *data)
 {
     op_t op = { at, data };
+    diag_beat();
     return flash_safe_execute(do_sector, &op, 1000) == PICO_OK;
 }
 

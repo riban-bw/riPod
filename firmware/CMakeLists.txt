@@ -47,7 +47,9 @@ set(TARGET_SRC
     src/target/usb_descriptors.c
     src/target/bt_a2dp.c
     src/target/wifi.c
-    src/target/fwflash.c)
+    src/target/fwflash.c
+    src/target/usb_fwdisk.c
+    src/target/diag.c)
 set(TREMOR_SRC
     ${TREMOR}/bitwise.c ${TREMOR}/codebook.c ${TREMOR}/dsp.c ${TREMOR}/floor0.c
     ${TREMOR}/floor1.c ${TREMOR}/floor_lookup.c ${TREMOR}/framing.c ${TREMOR}/info.c
