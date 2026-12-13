@@ -23,6 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Reused until fetch_deps.sh changes, so most runs don't need the
+      # upstream servers at all.
+      - uses: actions/cache@v4
+        with:
+          path: firmware/third_party
+          key: third-party-${{ hashFiles('firmware/scripts/fetch_deps.sh') }}
+
       - name: Fetch third-party sources
         run: firmware/scripts/fetch_deps.sh
 

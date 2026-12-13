@@ -9,26 +9,42 @@ cd "$(dirname "$0")/.."
 mkdir -p third_party
 cd third_party
 
+# retry <cleanup_path> <command...>: up to 5 tries, 15 s apart, removing
+# whatever a failed try left behind (servers such as gitlab.xiph.org are
+# sometimes briefly down).
+retry() {
+  local clean=$1; shift
+  for i in 1 2 3 4 5; do
+    "$@" && return 0
+    rm -rf "$clean"
+    [ "$i" = 5 ] && break
+    echo "retrying in 15 s ($i/5): $*" >&2
+    sleep 15
+  done
+  echo "failed: $*" >&2
+  return 1
+}
+
 TREMOR_REV=89a7534bf2e70112e0354452b17a78675ca92dbf   # lowmem branch
 if [ ! -d tremor ]; then
-  git clone -q -b lowmem https://gitlab.xiph.org/xiph/tremor.git tremor
+  retry tremor git clone -q -b lowmem https://gitlab.xiph.org/xiph/tremor.git tremor
   git -C tremor checkout -q "$TREMOR_REV"
 fi
 
 MINIMP3_REV=48e3a085f0e1a99446b34614e1e7f17f09dc2e82
 if [ ! -f minimp3/minimp3.h ]; then
   mkdir -p minimp3
-  curl -sSfL -o minimp3/minimp3.h "https://raw.githubusercontent.com/lieff/minimp3/$MINIMP3_REV/minimp3.h"
+  retry minimp3/minimp3.h curl -sSfL -o minimp3/minimp3.h "https://raw.githubusercontent.com/lieff/minimp3/$MINIMP3_REV/minimp3.h"
 fi
 
 DRLIBS_REV=dfbebc36e7a17a0f9511798c1bd77d96f0e74413
 if [ ! -f dr_libs/dr_flac.h ]; then
   mkdir -p dr_libs
-  curl -sSfL -o dr_libs/dr_flac.h "https://raw.githubusercontent.com/mackron/dr_libs/$DRLIBS_REV/dr_flac.h"
+  retry dr_libs/dr_flac.h curl -sSfL -o dr_libs/dr_flac.h "https://raw.githubusercontent.com/mackron/dr_libs/$DRLIBS_REV/dr_flac.h"
 fi
 
 if [ ! -d fatfs ]; then
-  curl -sSL -o ff15a.zip https://elm-chan.org/fsw/ff/arc/ff15a.zip
+  retry ff15a.zip curl -sSfL -o ff15a.zip https://elm-chan.org/fsw/ff/arc/ff15a.zip
   mkdir -p fatfs && (cd fatfs && unzip -q ../ff15a.zip) && rm ff15a.zip
 fi
 # FatFs configuration for this project: long UTF-8 file names, exFAT (64 GB
