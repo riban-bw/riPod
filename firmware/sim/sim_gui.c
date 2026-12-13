@@ -21,6 +21,9 @@
 #include "../src/core/input.h"
 #include "../src/core/player.h"
 #include "sim.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define TICK        5       /* ms per sim step, as in the scripted simulator */
 #define MAX_CATCHUP 250     /* ms of sim time run per frame before resyncing */
@@ -76,6 +79,9 @@ static void lcd_hook(void)
     SDL_PumpEvents();
     if (SDL_HasEvent(SDL_QUIT)) exit(0);
     present();
+#ifdef __EMSCRIPTEN__
+    emscripten_sleep(0);                     /* let the browser draw */
+#endif
 }
 
 /* Blocking delays in the firmware (splash, "Goodbye") take real time. */
@@ -180,9 +186,11 @@ static void handle(const SDL_Event *e, const char *shot_dir)
         if (e->key.repeat) break;
         uint8_t b = key_button(k);
         if (b) { buttons |= b; send(); break; }
-        if (k == SDLK_q) quit = true;
-        else if (k == SDLK_h) { sim_set_hold(!hal_hold_switch()); set_title(); }
+        if (k == SDLK_h) { sim_set_hold(!hal_hold_switch()); set_title(); }
         else if (k == SDLK_s || k == SDLK_F12) screenshot(shot_dir);
+#ifndef __EMSCRIPTEN__
+        else if (k == SDLK_q) quit = true;   /* a web page has nothing to quit to */
+#endif
         break;
     }
     case SDL_KEYUP: {
@@ -198,6 +206,24 @@ static void handle(const SDL_Event *e, const char *shot_dir)
         break;
     }
 }
+
+#ifdef __EMSCRIPTEN__
+/* Browser build: the page's on-screen click wheel calls these. The main
+ * loop is suspended in SDL_Delay (Asyncify) when they run. */
+EMSCRIPTEN_KEEPALIVE void web_button(int b, int down)
+{
+    if (down) buttons |= (uint8_t)b;
+    else      buttons &= (uint8_t)~b;
+    send();
+}
+EMSCRIPTEN_KEEPALIVE void web_scroll(int dir) { scroll(dir > 0 ? 1 : -1); }
+EMSCRIPTEN_KEEPALIVE int  web_hold(void)
+{
+    sim_set_hold(!hal_hold_switch());
+    set_title();
+    return hal_hold_switch();
+}
+#endif
 
 int main(int argc, char **argv)
 {

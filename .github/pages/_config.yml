@@ -1,0 +1,13 @@
+# Jekyll config for the GitHub Pages site (see .github/workflows/pages.yml).
+# README.md becomes the home page; links between the .md files are
+# rewritten to the generated pages.
+title: riPod
+description: A replacement brain for a 4th-generation iPod
+theme: jekyll-theme-minimal
+plugins:
+  - jekyll-relative-links
+  - jekyll-readme-index
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+relative_links:
+  enabled: true

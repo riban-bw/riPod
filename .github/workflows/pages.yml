@@ -1,0 +1,70 @@
+# Publishes the documentation and a browser build of the simulator to
+# GitHub Pages: docs at /, simulator at /sim/.
+# Needs Settings → Pages → Source set to "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch third-party sources
+        run: firmware/scripts/fetch_deps.sh
+
+      - name: Make the test card
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sox vorbis-tools ffmpeg
+          firmware/tools/make_test_card.sh "$RUNNER_TEMP/card"
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Build the simulator for the browser
+        run: make -C firmware/sim web WEB_CARD="$RUNNER_TEMP/card"
+
+      - name: Stage the docs
+        run: |
+          mkdir site-src
+          cp -r README.md docs site-src/
+          cp .github/pages/_config.yml site-src/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./site-src
+          destination: ./_site
+
+      - name: Add the simulator
+        run: |
+          sudo mkdir -p _site/sim
+          sudo cp firmware/sim/build-web/index.{html,js,wasm,data} _site/sim/
+
+      - uses: actions/upload-pages-artifact@v3
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

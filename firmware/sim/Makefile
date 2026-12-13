@@ -1,5 +1,6 @@
 # Desktop simulator build: `make` -> build/ipodsim (headless, scripted).
 # `make gui` / `make fatgui` add the interactive SDL2 window (needs libsdl2-dev).
+# `make web WEB_CARD=<card_dir>` builds the browser version (needs emcc).
 CC      ?= cc
 TREMOR  := ../third_party/tremor
 DECODERS := -I../third_party/minimp3 -I../third_party/dr_libs
@@ -93,6 +94,23 @@ gui: $(BUILD)/ipodsim-gui
 fatgui: $(FBUILD)/ipodsim-gui $(FBUILD)/mkimage
 .PHONY: gui fatgui
 
+# ---- Browser build (Emscripten + its SDL2 port) ----
+# The card folder is packed into the page's virtual filesystem at /card.
+EMCC     ?= emcc
+WEB      := $(BUILD)-web
+WEB_CARD ?= /tmp/card
+WEB_SRC  := $(CORE_SRC) $(addprefix $(TREMOR)/,$(TREMOR_SRC)) sim_hal.c sim_gui.c
+
+$(WEB)/index.html: $(WEB_SRC) web_shell.html sim.h $(wildcard $(CORE)/*.h)
+	mkdir -p $(WEB)
+	$(EMCC) -O2 -w -I$(CORE) -I$(TREMOR) $(DECODERS) -DHAVE_ALLOCA_H \
+	    -sUSE_SDL=2 -sASYNCIFY -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB \
+	    --preload-file $(WEB_CARD)@/card --shell-file web_shell.html \
+	    -o $@ $(WEB_SRC) -lm
+
+web: $(WEB)/index.html
+.PHONY: web
+
 clean:
-	rm -rf build build-fatfs
+	rm -rf build build-fatfs build-web
 .PHONY: clean

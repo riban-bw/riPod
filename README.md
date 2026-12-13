@@ -32,6 +32,11 @@ large), for example an owner's name and contact details.
 
 *(Screenshot from the desktop simulator running the real firmware core.)*
 
+**[Try the simulator in your browser](https://riban-bw.github.io/riPod/sim/)**:
+the firmware core compiled to WebAssembly, with an on-screen click wheel.
+The documents below are also published at
+[riban-bw.github.io/riPod](https://riban-bw.github.io/riPod/).
+
 ## Documents
 
 * **[docs/HARDWARE.md](docs/HARDWARE.md)**: the design, including the pin
@@ -96,6 +101,16 @@ Keys map to real button presses and releases, so long presses behave as
 they do on the device. Simulated time follows the wall clock and audio
 plays through your speakers. As on the device, the resume point is saved
 only when you put the player to sleep (hold Play), not when you quit.
+
+### In a browser
+
+`make web WEB_CARD=/tmp/card` builds `build-web/index.html` (with
+`index.js`, `.wasm` and `.data`) using Emscripten and its SDL2 port; the
+card folder is packed into the page. Serve the folder over HTTP (for
+example `python3 -m http.server -d build-web`) and open it. The page adds
+an on-screen click wheel and hold switch. The Pages workflow
+(`.github/workflows/pages.yml`) builds it with the test card and publishes
+it at `/sim/` beside the documents.
 
 ### Scripted
 

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>riPod simulator</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #1d1d21; color: #ddd;
+         display: flex; flex-direction: column; align-items: center; }
+  a { color: #8ab4f8; }
+  header { width: 100%; max-width: 760px; padding: 12px 16px; box-sizing: border-box;
+           display: flex; justify-content: space-between; align-items: baseline; }
+  header h1 { font-size: 18px; margin: 0; }
+  .ipod { background: linear-gradient(#f4f4f4, #d8d8d8); border-radius: 28px; padding: 22px;
+          box-shadow: 0 8px 30px #0008; display: flex; flex-direction: column; align-items: center;
+          gap: 22px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  /* SDL sets an inline size on the canvas; this keeps it at 1:1 pixels. */
+  canvas { display: block; width: 352px !important; max-width: 90vw; height: auto !important;
+           image-rendering: pixelated; background: #000;
+           border: 3px solid #555; border-radius: 4px; outline: none; }
+  .wheel { position: relative; width: 240px; height: 240px; border-radius: 50%;
+           background: radial-gradient(circle, #fff 0 60%, #eee 100%); box-shadow: inset 0 0 6px #0003;
+           cursor: grab; }
+  .wheel button { position: absolute; border: 0; background: none; color: #999; font: bold 14px system-ui;
+                  cursor: pointer; padding: 10px; }
+  .wheel button:active, .wheel button.down { color: #444; }
+  .wheel .menu { top: 10px; left: 50%; transform: translateX(-50%); }
+  .wheel .play { bottom: 10px; left: 50%; transform: translateX(-50%); }
+  .wheel .prev { left: 8px; top: 50%; transform: translateY(-50%); }
+  .wheel .next { right: 8px; top: 50%; transform: translateY(-50%); }
+  .wheel .select { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 90px; height: 90px;
+                   border-radius: 50%; background: linear-gradient(#e8e8e8, #d0d0d0);
+                   box-shadow: 0 1px 3px #0004; }
+  .wheel .select.down, .wheel .select:active { background: #c4c4c4; }
+  .controls { display: flex; gap: 16px; align-items: center; color: #444; }
+  #status { margin: 10px; min-height: 1.5em; color: #aaa; }
+  .help { max-width: 640px; padding: 0 16px 24px; color: #aaa; font-size: 14px; }
+  .help kbd { background: #333; border-radius: 3px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>riPod simulator</h1>
+  <a href="../">Documentation</a>
+</header>
+
+<div class="ipod">
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+  <div class="wheel" id="wheel">
+    <button class="menu"   data-btn="16" aria-label="Menu">MENU</button>
+    <button class="prev"   data-btn="4"  aria-label="Previous">&#x23EE;</button>
+    <button class="next"   data-btn="2"  aria-label="Next">&#x23ED;</button>
+    <button class="play"   data-btn="8"  aria-label="Play / pause">&#x25B6;&#x2759;&#x2759;</button>
+    <button class="select" data-btn="1"  aria-label="Select"></button>
+  </div>
+  <label class="controls"><input type="checkbox" id="hold"> Hold switch</label>
+</div>
+<div id="status">Loading…</div>
+
+<div class="help">
+  <p>The firmware's own code, compiled to WebAssembly, running against a small
+  test card of generated tones. Drag around the wheel (or use the mouse wheel over
+  the screen) to scroll, and click the buttons. Hold <b>▶❙❙</b> to sleep, hold
+  <b>⏭</b>/<b>⏮</b> to seek.</p>
+  <p>Keyboard: <kbd>↑</kbd>/<kbd>↓</kbd> scroll, <kbd>Enter</kbd> select,
+  <kbd>Esc</kbd> menu, <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd>
+  previous/next, <kbd>h</kbd> hold. Wi-Fi, DLNA and USB are simulated without a
+  real network, so servers won't be found.</p>
+</div>
+
+<script>
+  const status = document.getElementById('status');
+  var Module = {
+    arguments: ['-s', '1', '/card'],
+    canvas: document.getElementById('canvas'),
+    print: t => console.log(t),
+    printErr: t => console.warn(t),
+    setStatus: t => { status.textContent = t; },
+    onRuntimeInitialized: () => { status.textContent = 'Running — click a button to start audio'; },
+  };
+  window.onerror = () => { status.textContent = 'The simulator stopped: see the browser console.'; };
+
+  /* Buttons: press on pointerdown, release on pointerup/leave, so holds work. */
+  for (const b of document.querySelectorAll('.wheel button')) {
+    const mask = +b.dataset.btn;
+    const down = e => { e.stopPropagation(); e.preventDefault(); b.classList.add('down');
+                        Module._web_button && Module._web_button(mask, 1); };
+    const up = () => { if (!b.classList.contains('down')) return;
+                       b.classList.remove('down'); Module._web_button && Module._web_button(mask, 0); };
+    b.addEventListener('pointerdown', down);
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointerleave', up);
+    b.addEventListener('pointercancel', up);
+  }
+
+  /* Wheel: one scroll step per 15° of drag; clockwise scrolls down. */
+  const wheel = document.getElementById('wheel');
+  let lastAngle = null, acc = 0;
+  const angle = e => { const r = wheel.getBoundingClientRect();
+                       return Math.atan2(e.clientY - (r.top + r.height / 2),
+                                         e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
+  wheel.addEventListener('pointerdown', e => { lastAngle = angle(e); acc = 0; wheel.setPointerCapture(e.pointerId); });
+  wheel.addEventListener('pointermove', e => {
+    if (lastAngle === null || !Module._web_scroll) return;
+    const a = angle(e);
+    let d = a - lastAngle;
+    if (d > 180) d -= 360; else if (d < -180) d += 360;
+    lastAngle = a; acc += d;
+    while (acc >= 15)  { Module._web_scroll(1);  acc -= 15; }
+    while (acc <= -15) { Module._web_scroll(-1); acc += 15; }
+  });
+  const stop = () => { lastAngle = null; };
+  wheel.addEventListener('pointerup', stop);
+  wheel.addEventListener('pointercancel', stop);
+
+  document.getElementById('hold').addEventListener('change', e => {
+    if (Module._web_hold) e.target.checked = !!Module._web_hold();
+  });
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
