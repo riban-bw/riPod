@@ -419,15 +419,22 @@ capture as in step 4.
 
 ### 7.2 Hold switch and headphone jack flex
 
-This flex is passive (jack contacts, the hold switch, and possibly the
-remote-connector contacts). Use the multimeter only:
+12 pin 0.5 mm pitch flex cable.
 
-* Hold switch: find the pin pair whose continuity changes when you slide
-  HOLD.
-* Jack: find tip (L), ring (R) and sleeve (GND) by continuity with a plug
-  inserted, and a detect switch if there is one.
-* The flex has 12 pins at 0.5 mm pitch. Note which side its contacts
-  are on (top- or bottom-contact ZIF socket).
+| Pin | Use | Notes |
+| --- | --- | ----- |
+|  1 | Chassis | Copper spring to back panel |
+|  2 | Hold switch | Open for hold - switched to pin 9 |
+|  3 | | |
+|  4 | | |
+|  5 | | |
+|  6 | Headphone sleeve (GND) |
+|  7 | Headphone tip (L) | via capacitor |
+|  8 | Headphone ring (R) | via capacitor |
+|  9 | Common | For speaker and switch |
+| 10 | | |
+| 11 | Speaker | ~22R to pin 9 |
+| 12 | Chassis | Copper spring to back panel |
 
 ## 8. Mechanical layout and assembly
 
