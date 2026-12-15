@@ -392,6 +392,19 @@ You need a multimeter, a cheap 8-channel 24 MHz logic analyser
 
 ### 7.1 Click wheel flex
 
+TO BE CONFIRMED pinout:
+
+| Pin | Use | Notes |
+| --- | --- | ----- |
+| 1 | VCC | Measured to input of regulator |
+| 2 | SCK / SCL | Serial Clock (Output from Wheel). Driven by the wheel at ~55kHz during data bursts; idles high-impedance (pull high with a resistor). |
+| 3 | CFG1 | Configuration / Mode Select (Input). Tie to 3.3V (High) to send packets only on touch/button events (~67Hz max); tie to GND (Low) for continuous polling (~1.465kHz) and to allow incoming commands on Pin 7. |
+| 4 | BTN1 / WAKE | Wake / Button Pulse (Output). Idles low; pulses high for ~30ms when either the Center or Menu button is pressed. |
+| 5 | N/C (or Reserved) | Unconnected / Test. Typically left floating (unconnected) in DIY microcontroller setups. |
+| 6 | MOSI / SDA| Serial Data (Output from Wheel). Open-drain data line sending 32-bit (4-byte) packets to your microcontroller; requires a pull-up resistor (e.g., 10kΩ–100kΩ) to 3.3V. |
+| 7 | MISO / CFG2	| Command Input / Mode. Used to send sleep/wake commands back to the wheel when Pin 3 is low; tie to 3.3V for standard standalone operation. |
+|  8 | GND | Measured to input of regulator |
+
 1. Photograph both sides of the flex and connector. The flex has 8 pins
    at 0.5 mm pitch; note which side its contacts are on, because ZIF
    sockets are either top- or bottom-contact.
